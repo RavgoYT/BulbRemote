@@ -161,6 +161,9 @@ export class IntervalometerEngine extends EventEmitter {
         this._bulbOpen = false;
         return;
       } catch (err) {
+        // A backend can say retrying is unsafe (e.g. a toggle-style remote,
+        // where another press could open the shutter instead of closing it).
+        if (err.retryable === false) throw err;
         lastError = err;
         if (attempt < CLOSE_BULB_ATTEMPTS) await wait(this.closeBulbRetryMs);
       }
@@ -176,9 +179,14 @@ export class IntervalometerEngine extends EventEmitter {
     this._bulbOpen = true; // set before the call: a timeout may still have opened it
     let exposureError = null;
     try {
-      await this.camera.openBulb();
+      // Backends may report when the shutter really opened and how long a
+      // close takes to reach the camera; time the exposure from those so
+      // command latency doesn't lengthen it.
+      const opened = await this.camera.openBulb();
+      const openedAt = typeof opened?.openedAt === 'number' ? opened.openedAt : Date.now();
+      const closeLeadMs = Number.isFinite(this.camera.bulbCloseLeadMs) ? this.camera.bulbCloseLeadMs : 0;
       if (runId === this._runId) this._set({ exposing: true });
-      await this._sleep(settings.bulbDelaySeconds * this.secondMs);
+      await this._sleep(openedAt + settings.bulbDelaySeconds * this.secondMs - closeLeadMs - Date.now());
     } catch (err) {
       exposureError = err;
     }
@@ -187,7 +195,11 @@ export class IntervalometerEngine extends EventEmitter {
       await this._closeBulbWithRetry();
     } catch (closeError) {
       closeError.bulbStuck = true;
-      if (exposureError) closeError.message = `${exposureError.message} — and then: ${closeError.message}`;
+      if (exposureError) {
+        closeError.message = closeError.retryable === false
+          ? `${exposureError.message} ${closeError.message}`
+          : `${exposureError.message} — and then: ${closeError.message}`;
+      }
       throw closeError;
     } finally {
       if (this.state.exposing) this._set({ exposing: false });
@@ -265,9 +277,11 @@ export function validateSettings(raw) {
   };
 
   if (settings.bulbModeEnabled) {
-    const bulb = int('bulbDelaySeconds', 'Bulb delay', 1, LIMITS.maxBulbSeconds);
+    const bulb = int('bulbDelaySeconds', 'Bulb exposure', 1, LIMITS.maxBulbSeconds);
     if (bulb.error) return bulb;
-    if (bulb.value >= intervalSeconds) return { error: 'Bulb delay must be shorter than the interval.' };
+    if (bulb.value >= intervalSeconds) {
+      return { error: `A ${bulb.value} s exposure needs an interval longer than ${bulb.value} s — the interval is the time from one shot's start to the next.` };
+    }
     settings.bulbDelaySeconds = bulb.value;
   }
 

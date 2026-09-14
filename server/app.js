@@ -139,6 +139,10 @@ export function createBulbRemoteServer({
 
   const server = createServer(app);
   const wss = new WebSocketServer({ server, path: '/ws', verifyClient: verifyWebSocketClient(config), maxPayload: 4096 });
+  // ws re-emits the HTTP server's errors (e.g. port already in use) on the
+  // WebSocketServer; with no listener that becomes an uncaught exception and
+  // hides index.js's friendly message. The HTTP server's own handler reports it.
+  wss.on('error', () => {});
 
   function broadcast(message) {
     const data = JSON.stringify(message);

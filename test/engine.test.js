@@ -199,7 +199,7 @@ test('validation rejects unsafe or malformed settings', () => {
     [{ ...BASE, seconds: NaN }, /whole number/],
     [{ ...BASE, minutes: 60 }, /between/],
     [{ ...BASE, seconds: 10, bulbModeEnabled: true, bulbDelaySeconds: 0 }, /between/],
-    [{ ...BASE, seconds: 10, bulbModeEnabled: true, bulbDelaySeconds: 10 }, /shorter than the interval/],
+    [{ ...BASE, seconds: 10, bulbModeEnabled: true, bulbDelaySeconds: 10 }, /needs an interval longer than 10 s/],
     [{ ...BASE, stopAfterEnabled: true, stopAfterCount: 0 }, /between/],
   ];
   for (const [input, pattern] of bad) {

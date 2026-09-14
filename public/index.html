@@ -24,7 +24,8 @@
     </header>
 
     <main class="content">
-      <section class="duration-row" aria-label="Interval">
+      <p class="section-caption" id="intervalCaption">Interval — time from the start of one shot to the next</p>
+      <section class="duration-row" aria-labelledby="intervalCaption">
         <div class="duration-field">
           <label for="minutes">Minutes</label>
           <div class="stepper">
@@ -46,9 +47,9 @@
 
       <section class="card">
         <div class="row">
-          <label class="row-label" for="bulbModeEnabled">BULB mode</label>
-          <input type="number" id="bulbDelay" class="inline-field" value="10" min="1" inputmode="numeric" aria-label="Bulb exposure in seconds" />
-          <span class="row-suffix">seconds delay</span>
+          <label class="row-label" for="bulbModeEnabled">BULB exposure</label>
+          <input type="number" id="bulbDelay" class="inline-field" value="10" min="1" inputmode="numeric" aria-label="Bulb exposure length in seconds" />
+          <span class="row-suffix">seconds</span>
           <label class="toggle">
             <input type="checkbox" id="bulbModeEnabled" />
             <span class="toggle-track"></span>

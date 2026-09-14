@@ -1,61 +1,54 @@
 # What I need from you
 
-The Bluetooth backend is built and tested against a simulated camera. What's
-left is confirming it on the real a7CR. Go in order; each step checks one
-thing, and none risk a stuck shutter.
+### Confirmed so far on the a7CR (thanks!)
+- ✅ The PC finds the camera over Bluetooth, pairs, and gets status reports.
+- ✅ A normal photo works: the camera reports focus → shutter open → shutter closed.
+- ✅ A bulb exposure opens with one press and closes with a second press
+  ("toggle" style, the default).
 
-### 1. Camera settings
-- Network › Bluetooth › **Bluetooth Function**: On
-- Network › Bluetooth › **Bluetooth Rmt Ctrl**: On
-- Network › Bluetooth › **Pairing** — open this screen for the first
-  connection only
+### Before the next test
+- Close every BulbRemote window (Ctrl+C). Part of the "port already in use"
+  error was my own test copies still running in the background; they're
+  stopped now.
+- Camera: **M**, shutter speed **BULB**, **BULB Timer off**, drive **Single**,
+  **manual focus** (MF).
+- Tell me: is **Long Exposure NR** on or off? (Exposure/Color menu. When on,
+  the camera is busy for as long as the exposure after every frame and
+  ignores the shutter meanwhile.)
 
-### 2. Can the PC see the camera?
+### 1. Bulb timeline test
 ```powershell
-npm run bluetooth:check
+npm run bluetooth:check -- --bulb
 ```
-**Send me:** the line it prints for the camera (name, `READY TO PAIR` or
-not, protocol and mode byte), or the "No Sony camera found" message.
+It takes two 3-second bulb exposures 10 seconds apart and prints every press
+and every camera report with timings.
+**Send me:** the whole output, and how long the camera says each saved
+exposure was.
 
-### 3. Does one normal photo work?
-Camera in any normal mode (not BULB), manual focus, pairing screen open:
-```powershell
-npm run bluetooth:check -- --shutter
-```
-Press OK on the camera if it asks to pair.
-**Send me:** the whole output, especially the `camera says:` lines, and
-whether a photo was actually taken.
-
-### 4. Which bulb style does the a7CR use?
-Camera in **M**, shutter **BULB**, **BULB Timer off**, drive **Single**,
-manual focus. Lens cap on is fine.
+### 2. The run that failed before
 ```powershell
 npm run start:bluetooth
 ```
-Open `http://localhost:8787`, Connect (address empty), set BULB mode on with
-**5 seconds delay**, interval 0:20, **Stop after 1** picture, press start.
-Watch the camera:
-- The exposure ends after about 5 s → the default (`toggle`) is right. 🎉
-- It keeps exposing → press stop in the app. If the camera is *still*
-  exposing, end it on the camera. Then restart with
-  `npm run start:bluetooth -- --bulb-style=hold` and try again.
+In the app: interval **0:15**, BULB exposure **5** seconds, stop after **10**.
+The server window now prints a `[bluetooth …]` timeline.
+**Send me:** whether it finished, what the app said, the saved exposure
+lengths (should now be about 5″, not 6″), and the server window output if
+anything went wrong.
 
-**Send me:** which one worked, and the message the app showed.
-
-### 5. A short real timelapse
-Once step 4 works: BULB 5 s, interval 0:15, stop after 10. Leave it alone.
-**Send me:** did all 10 frames get taken, and did the app say
-"Finished — 10 pictures taken."?
+### About the settings
+- The **Interval** (minutes : seconds) is the time from the start of one shot
+  to the start of the next — not the exposure length.
+- **BULB exposure** is how long the shutter stays open. It has to be shorter
+  than the interval; leave a few seconds' gap, and more if Long Exposure NR is
+  on.
 
 ---
 
 ### Decisions I defaulted on (override anytime)
 - Bluetooth runs on Windows only for now (the helper uses Windows' own
   Bluetooth). macOS/Linux and a native iPhone app come after it's confirmed.
-- Bulb style `toggle`, based on two independent open-source reports — see
-  README › Bluetooth › Bulb style.
+- If the camera doesn't confirm the shutter opened, BulbRemote stops and asks
+  you to check the camera instead of pressing again. With toggle-style bulb,
+  a second press could *start* an exposure.
 - Local-only by default; `npm run start:lan` to control it from your phone's
   browser (the PC still talks to the camera).
-- The Wi-Fi (`sony`) and USB (`gphoto2`) backends are still unfinished and on
-  hold. The Alpha Fairy notes in the session cover what the Wi-Fi one needs,
-  if it's ever wanted.

@@ -7,6 +7,14 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export const BULB_STYLES = ['toggle', 'hold'];
 
+const NOT_FIRED_REASONS = 'Common causes: autofocus couldn\'t lock (use manual focus, especially at night or with the lens cap on); '
+  + 'the camera is still busy with the previous frame (Long Exposure NR runs as long as the exposure, and big RAW files take a moment to write); '
+  + 'for bulb, the camera must be in M with shutter speed BULB and BULB Timer off.';
+
+const COMMAND_NAMES = {
+  '0107': 'half press', '0109': 'full press', '0108': 'full release', '0106': 'half release',
+};
+
 const DEFAULT_TIMING = {
   scanMs: 5000,
   interCommandMs: 10, // freemote leaves 10 ms between releases
@@ -54,7 +62,10 @@ export class SonyBleCameraClient extends EventEmitter {
     this.status = { focus: null, shutter: null, recording: null };
     this.buttonsDown = new Set(); // 'half' | 'full' — pressed and not yet confirmed released
     this.bulbOpen = false;
-    this.bulbUncertain = false; // a toggle click was sent but not acknowledged
+    this.bulbUncertain = false; // a toggle press whose effect we can't know
+    this.bulbUncertainReason = null;
+    this.openedAt = null;
+    this.writeLatencyMs = 50; // smoothed write round-trip; refined as writes happen
     this._queue = Promise.resolve();
 
     transport.on('notify', (message) => this._onNotify(message));
@@ -113,6 +124,8 @@ export class SonyBleCameraClient extends EventEmitter {
     this.buttonsDown.clear();
     this.bulbOpen = false;
     this.bulbUncertain = false;
+    this.bulbUncertainReason = null;
+    this.openedAt = null;
     this.displayName = result.name || name || 'Sony camera (Bluetooth)';
   }
 
@@ -135,48 +148,68 @@ export class SonyBleCameraClient extends EventEmitter {
     return this._enqueue(async () => {
       this._requireConnected();
       await this._releaseStuckButtons();
-      const opened = await this._click({ confirm: true });
-      if (!opened) {
-        throw new Error("The camera didn't take the picture. If it's autofocusing, it may not have found focus — try manual focus.");
+      this._trace('photo');
+      const { confirmed } = await this._click({ confirm: true });
+      if (!confirmed) {
+        throw new Error(`The camera didn't take the picture. ${NOT_FIRED_REASONS}`);
       }
     });
   }
 
+  /**
+   * Opens a bulb exposure. Resolves { openedAt } — when the camera
+   * acknowledged the press that opened it — so the engine can time the
+   * exposure from that moment.
+   */
   openBulb() {
     return this._enqueue(async () => {
       this._requireConnected();
       await this._releaseStuckButtons();
       if (this.bulbOpen) throw new Error('A bulb exposure is already open.');
+      this._trace(`bulb open (${this.bulbStyle})`);
 
       if (this.bulbStyle === 'hold') {
         await this._press('half', Command.HALF_DOWN);
         const shutterOpened = this._waitForShutter(true);
         await this._press('full', Command.FULL_DOWN);
+        const openedAt = Date.now();
+        // Releasing is always safe in hold style, so count it as open either way.
         this.bulbOpen = true;
+        this.openedAt = openedAt;
         if (!(await shutterOpened)) {
-          throw new Error("The camera didn't open the shutter. Is it in M mode with shutter speed BULB?");
+          throw new Error(`The camera didn't open the shutter. ${NOT_FIRED_REASONS}`);
         }
-        return;
+        return { openedAt };
       }
 
-      const opened = await this._click({
+      const { confirmed, pressedAt } = await this._click({
         confirm: true,
-        onToggled: () => { this.bulbOpen = true; },
-        onAmbiguous: () => { this.bulbUncertain = true; },
+        onAmbiguous: () => this._markUncertain('lost contact with the camera while pressing the shutter'),
       });
-      if (!opened) {
-        throw new Error("The camera didn't open the shutter. Is it in M mode with shutter speed BULB and BULB Timer off?");
+      if (!confirmed) {
+        // The press went through but the camera never said the shutter
+        // opened. It may have opened anyway (then another click closes it)
+        // or not (then another click would OPEN an exposure). Unknown — so
+        // closeBulb() will refuse to click rather than guess.
+        this._markUncertain("the camera didn't confirm the shutter opened");
+        throw new Error(`The camera didn't open the shutter. ${NOT_FIRED_REASONS}`);
       }
+      this.bulbOpen = true;
+      this.openedAt = pressedAt;
+      return { openedAt: pressedAt };
     });
   }
 
   closeBulb() {
     return this._enqueue(async () => {
       if (this.bulbUncertain) {
-        // A toggle click whose effect is unknown: clicking again could just
-        // as easily open the shutter as close it. Don't guess.
         await this._releaseStuckButtons().catch(() => {});
-        throw new Error('Lost contact with the camera mid-command, so the shutter state is unknown. Check the camera and close the exposure by hand if needed.');
+        const err = new Error(
+          `BulbRemote didn't press the shutter again because ${this.bulbUncertainReason}: another press could start an exposure instead of ending it. `
+          + 'Check the camera — end any running exposure on the camera itself — then reconnect to continue.',
+        );
+        err.retryable = false;
+        throw err;
       }
       if (!this.bulbOpen) {
         // Nothing open — but a previous close may have been cut off after the
@@ -185,10 +218,12 @@ export class SonyBleCameraClient extends EventEmitter {
         return;
       }
       this._requireConnected();
+      this._trace('bulb close');
 
       if (this.bulbStyle === 'hold') {
         await this._release('full', Command.FULL_UP);
         this.bulbOpen = false;
+        this._traceExposure(Date.now());
         await this._release('half', Command.HALF_UP);
         return;
       }
@@ -196,10 +231,20 @@ export class SonyBleCameraClient extends EventEmitter {
       await this._releaseStuckButtons();
       await this._click({
         confirm: false,
-        onToggled: () => { this.bulbOpen = false; },
-        onAmbiguous: () => { this.bulbOpen = false; this.bulbUncertain = true; },
+        onToggled: (at) => { this.bulbOpen = false; this._traceExposure(at); },
+        onAmbiguous: () => { this.bulbOpen = false; this._markUncertain('lost contact with the camera while closing the exposure'); },
       });
     });
+  }
+
+  /**
+   * How long before the intended end of an exposure the engine should start
+   * closing, so the close press lands on time: in toggle style a close is
+   * two writes (half + full press), in hold style one release.
+   */
+  get bulbCloseLeadMs() {
+    const perWrite = this.writeLatencyMs + (this.timing.interCommandMs || 0);
+    return Math.round(this.bulbStyle === 'hold' ? perWrite : perWrite * 2);
   }
 
   // ── Internals ────────────────────────────────────────────────────────────
@@ -223,11 +268,29 @@ export class SonyBleCameraClient extends EventEmitter {
         onAmbiguous?.();
         throw err;
       }
-      onToggled?.();
-      return confirm ? await shutterOpened : true;
+      const pressedAt = Date.now();
+      onToggled?.(pressedAt);
+      const confirmed = confirm ? await shutterOpened : true;
+      if (confirm) this._trace(confirmed ? 'camera confirmed shutter open' : `no shutter-open report within ${this.timing.shutterConfirmMs} ms`);
+      return { confirmed, pressedAt };
     } finally {
       await this._releaseStuckButtons();
     }
+  }
+
+  _markUncertain(reason) {
+    this.bulbUncertain = true;
+    this.bulbUncertainReason = reason;
+    this._trace(`shutter state unknown: ${reason}`);
+  }
+
+  _traceExposure(closedAt) {
+    if (this.openedAt) this._trace(`exposure ≈ ${((closedAt - this.openedAt) / 1000).toFixed(2)} s (open press → close press, as acknowledged)`);
+    this.openedAt = null;
+  }
+
+  _trace(text) {
+    this.emit('trace', { at: Date.now(), text });
   }
 
   async _press(button, bytes) {
@@ -247,7 +310,12 @@ export class SonyBleCameraClient extends EventEmitter {
   }
 
   async _write(bytes) {
+    const started = Date.now();
     await this.transport.write(REMOTE_SERVICE, COMMAND_CHARACTERISTIC, bytes);
+    const took = Date.now() - started;
+    // Smoothed round-trip time of one write, used for bulbCloseLeadMs.
+    this.writeLatencyMs = this.writeLatencyMs * 0.7 + took * 0.3;
+    this._trace(`→ ${COMMAND_NAMES[Buffer.from(bytes).toString('hex')] || Buffer.from(bytes).toString('hex')} (${took} ms)`);
     if (this.timing.interCommandMs) await wait(this.timing.interCommandMs);
   }
 
@@ -267,6 +335,7 @@ export class SonyBleCameraClient extends EventEmitter {
 
   _onNotify({ data }) {
     const change = parseStatus(Buffer.from(data, 'hex'));
+    this._trace(`← camera ${change ? JSON.stringify(change) : `unrecognised ${data}`}`);
     if (!change) return;
     this.status = { ...this.status, ...change };
     this.emit('status', change);

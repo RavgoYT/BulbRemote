@@ -33,6 +33,14 @@ const camera = {
 }[config.backend]();
 
 const engine = new IntervalometerEngine(camera);
+
+// Bluetooth timeline in the server window: every press/release with its
+// round-trip time and every status report from the camera. This is what to
+// send when something behaves unexpectedly.
+camera.on?.('trace', ({ at, text }) => {
+  const time = new Date(at).toTimeString().slice(0, 8) + '.' + String(at % 1000).padStart(3, '0');
+  console.log(`  [bluetooth ${time}] ${text}`);
+});
 const keepAwake = new KeepAwake();
 const { server } = createBulbRemoteServer({
   camera,
@@ -92,7 +100,8 @@ process.on('unhandledRejection', (reason) => {
 
 server.on('error', (err) => {
   if (err.code === 'EADDRINUSE') {
-    console.error(`BulbRemote: port ${config.port} is already in use. Is BulbRemote already running? Or pick another: npm start -- --port=8788`);
+    console.error(`BulbRemote: port ${config.port} is already in use — BulbRemote is probably still running in another window.`);
+    console.error(`  Stop that one first (Ctrl+C in its window), or run this one on another port: add -- --port=${config.port + 1}`);
   } else if (err.code === 'EACCES') {
     console.error(`BulbRemote: not allowed to listen on port ${config.port}. Try a port above 1024: npm start -- --port=8788`);
   } else {

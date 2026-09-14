@@ -189,6 +189,30 @@ test('bluetooth backend: discover, connect without an address, bulb shot, pairin
   }
 });
 
+test('port already in use is reported as a server error, not an uncaught exception', async () => {
+  const other = await startServer();
+  const port = other.server.address().port;
+  const second = await startServer();
+  await new Promise((r) => second.server.close(r));
+  let uncaught = null;
+  const onUncaught = (err) => { uncaught = err; };
+  process.once('uncaughtException', onUncaught);
+  try {
+    const error = await new Promise((resolve) => {
+      second.server.once('error', resolve);
+      setTimeout(() => resolve(null), 1000); // without the fix the error is thrown before our listener runs
+      second.server.listen(port, '127.0.0.1');
+    });
+    await new Promise((r) => setTimeout(r, 50));
+    assert.equal(uncaught, null, `uncaught exception: ${uncaught?.message}`);
+    assert.equal(error?.code, 'EADDRINUSE');
+  } finally {
+    process.off('uncaughtException', onUncaught);
+    await other.close();
+    second.wss.close();
+  }
+});
+
 test('WebSocket needs the token and sends current state on connect', async () => {
   const wsBase = s.base.replace('http', 'ws');
 

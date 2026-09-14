@@ -167,7 +167,7 @@ test('bulb (toggle): unknown outcome is reported, not guessed', async () => {
   camera.dropAckFor = ['0109']; // close press reaches the camera, ack is lost
   await assert.rejects(client.closeBulb(), /Timed out/);
   const writesBefore = camera.writes.length;
-  await assert.rejects(client.closeBulb(), /state is unknown/);
+  await assert.rejects(client.closeBulb(), (err) => /didn't press the shutter again/.test(err.message) && err.retryable === false);
   assert.equal(camera.writes.filter((w) => w === '0109').length, 2, 'no extra full press on retry');
   assert.ok(camera.writes.length >= writesBefore);
 
@@ -175,9 +175,56 @@ test('bulb (toggle): unknown outcome is reported, not guessed', async () => {
   assert.equal(client.bulbUncertain, false);
 });
 
-test('bulb (toggle): camera not in BULB mode is reported', async () => {
-  const { client } = await connected({ bulb: true, notifies: false });
-  await assert.rejects(client.openBulb(), /BULB/);
+test('bulb (toggle): unconfirmed open is reported and never followed by another press', async () => {
+  // Camera ignores the press (e.g. autofocus can't lock): no shutter report.
+  const { camera, client } = await connected({ bulb: true, notifies: false });
+  await assert.rejects(client.openBulb(), /didn't open the shutter[\s\S]*manual focus/);
+  await assert.rejects(client.closeBulb(), (err) => err.retryable === false);
+  assert.equal(camera.writes.filter((w) => w === '0109').length, 1, 'only the original press');
+  assert.equal(camera.half || camera.full, false, 'buttons released');
+});
+
+test('engine + Bluetooth: unconfirmed open stops the run without a second press', async () => {
+  const { camera, client } = await connected({ bulb: true, notifies: false, latencyMs: 1 });
+  const engine = new IntervalometerEngine(client, { secondMs: 60, closeBulbRetryMs: 5 });
+  engine.start({
+    minutes: 0, seconds: 15, bulbModeEnabled: true, bulbDelaySeconds: 5,
+    stopAfterEnabled: true, stopAfterCount: 10, soundAlarmOnDisconnect: false,
+  });
+  await new Promise((resolve) => engine.on('update', (s) => { if (s.runState === 'stopped') resolve(); }));
+  assert.match(engine.state.stopReason, /didn't open the shutter/);
+  assert.match(engine.state.stopReason, /didn't press the shutter again/);
+  assert.doesNotMatch(engine.state.stopReason, /after 3 attempts/, 'unsafe close must not be retried');
+  assert.equal(camera.writes.filter((w) => w === '0109').length, 1);
+  assert.equal(engine.start({ minutes: 0, seconds: 15, bulbModeEnabled: false }).ok, false, 'blocked until reconnect');
+});
+
+test('openBulb reports when the shutter opened; close lead reflects write latency', async () => {
+  const { client } = await connected({ bulb: true, latencyMs: 30 });
+  const before = Date.now();
+  const { openedAt } = await client.openBulb();
+  assert.ok(openedAt >= before && openedAt <= Date.now());
+  assert.ok(client.bulbCloseLeadMs >= 40, `lead ${client.bulbCloseLeadMs} ms should cover two ~30 ms writes`);
+  await client.closeBulb();
+});
+
+test('engine + Bluetooth: exposure length is compensated for Bluetooth latency', async () => {
+  const { camera, client } = await connected({ bulb: true, latencyMs: 40 });
+  const toggles = [];
+  const apply = camera._setExposing.bind(camera);
+  camera._setExposing = (open) => { toggles.push(Date.now()); apply(open); };
+
+  const engine = new IntervalometerEngine(client, { secondMs: 200, closeBulbRetryMs: 5 });
+  engine.start({
+    minutes: 0, seconds: 5, bulbModeEnabled: true, bulbDelaySeconds: 2, // 400 ms "exposure"
+    stopAfterEnabled: true, stopAfterCount: 1, soundAlarmOnDisconnect: false,
+  });
+  await new Promise((resolve) => engine.on('update', (s) => { if (s.runState === 'stopped') resolve(); }));
+
+  assert.equal(toggles.length, 2);
+  const exposure = toggles[1] - toggles[0];
+  // Uncompensated this would be ~400 + two writes + notification wait ≈ 500+ ms.
+  assert.ok(Math.abs(exposure - 400) < 70, `exposure was ${exposure} ms, wanted ~400`);
 });
 
 test('bulb (hold): press to open, release to close', async () => {
