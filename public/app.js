@@ -1,5 +1,11 @@
 const el = (id) => document.getElementById(id);
 
+// localStorage can be missing or throw (private browsing) — never let that break the page.
+const storage = {
+  get(key) { try { return localStorage.getItem(key); } catch { return null; } },
+  set(key, value) { try { localStorage.setItem(key, value); } catch { /* ignore */ } },
+};
+
 const minutesInput = el('minutes');
 const secondsInput = el('seconds');
 const bulbModeEnabled = el('bulbModeEnabled');
@@ -7,7 +13,7 @@ const bulbDelay = el('bulbDelay');
 const stopAfterEnabled = el('stopAfterEnabled');
 const stopAfterCount = el('stopAfterCount');
 const soundAlarmOnDisconnect = el('soundAlarmOnDisconnect');
-const validationMessage = el('validationMessage');
+const message = el('message');
 
 const statusDot = el('statusDot');
 const statusLabel = el('statusLabel');
@@ -15,14 +21,19 @@ const connectBtn = el('connectBtn');
 const shutterBtn = el('shutterBtn');
 const shotsValue = el('shotsValue');
 const timerValue = el('timerValue');
+const stepperButtons = [...document.querySelectorAll('.stepper button')];
 
 const connectModal = el('connectModal');
+const connectView = el('connectView');
+const disconnectView = el('disconnectView');
 const hostInput = el('hostInput');
-const modalCancel = el('modalCancel');
+const discoveryStatus = el('discoveryStatus');
 const modalConnect = el('modalConnect');
+const modalDisconnect = el('modalDisconnect');
+const connectedInfo = el('connectedInfo');
 
 let isRunning = false;
-let isConnected = false;
+let connection = { state: 'disconnected' };
 
 // --- Access token ---
 // Opened on the server's own computer, the server writes the token into the
@@ -35,17 +46,18 @@ const accessToken = (() => {
   const params = new URLSearchParams(location.search);
   const fromLink = params.get('token');
   if (fromLink) {
-    try { localStorage.setItem(TOKEN_KEY, fromLink); } catch { /* private mode */ }
+    storage.set(TOKEN_KEY, fromLink);
     params.delete('token');
     const query = params.toString();
     history.replaceState(null, '', location.pathname + (query ? `?${query}` : '') + location.hash);
     return fromLink;
   }
-  try { return localStorage.getItem(TOKEN_KEY) || ''; } catch { return ''; }
+  return storage.get(TOKEN_KEY) || '';
 })();
 
-function showMessage(text) {
-  validationMessage.textContent = text || '';
+function showMessage(text, kind = 'error') {
+  message.textContent = text || '';
+  message.classList.toggle('error', kind === 'error');
 }
 
 /** fetch wrapper: adds the token, parses JSON, throws with the server's message. */
@@ -68,17 +80,9 @@ async function api(path, { method = 'GET', body } = {}) {
   return data;
 }
 
-// --- Stepper buttons for minutes/seconds ---
-document.querySelectorAll('.stepper button').forEach((btn) => {
-  btn.addEventListener('click', () => {
-    const input = el(btn.dataset.target);
-    const delta = Number(btn.dataset.delta);
-    const next = Math.min(59, Math.max(0, Number(input.value) + delta));
-    input.value = next;
-  });
-});
+// --- Settings: form <-> object, remembered between visits ---
+const SETTINGS_KEY = 'bulbremote:settings';
 
-// --- Settings payload ---
 function currentSettings() {
   return {
     minutes: Number(minutesInput.value),
@@ -91,13 +95,71 @@ function currentSettings() {
   };
 }
 
+function fillForm(settings) {
+  if (!settings) return;
+  const setNumber = (input, value, min) => { if (Number.isFinite(value) && value >= min) input.value = value; };
+  setNumber(minutesInput, settings.minutes, 0);
+  setNumber(secondsInput, settings.seconds, 0);
+  // The server sends 0 for a disabled option's number; keep the field's own value then.
+  setNumber(bulbDelay, settings.bulbDelaySeconds, 1);
+  setNumber(stopAfterCount, settings.stopAfterCount, 1);
+  bulbModeEnabled.checked = !!settings.bulbModeEnabled;
+  stopAfterEnabled.checked = !!settings.stopAfterEnabled;
+  soundAlarmOnDisconnect.checked = !!settings.soundAlarmOnDisconnect;
+}
+
+function saveSettings() {
+  storage.set(SETTINGS_KEY, JSON.stringify(currentSettings()));
+}
+
+try { fillForm(JSON.parse(storage.get(SETTINGS_KEY))); } catch { /* nothing saved yet */ }
+
+// --- Enabled / disabled controls ---
+// While a shoot runs everything is locked, so the screen always shows the
+// settings actually in use. When idle, a number field is only editable if
+// its toggle is on.
+function updateControls() {
+  const lock = isRunning;
+  [minutesInput, secondsInput, bulbModeEnabled, stopAfterEnabled, soundAlarmOnDisconnect, ...stepperButtons]
+    .forEach((control) => { control.disabled = lock; });
+  bulbDelay.disabled = lock || !bulbModeEnabled.checked;
+  stopAfterCount.disabled = lock || !stopAfterEnabled.checked;
+}
+
+document.querySelector('.content').addEventListener('change', () => {
+  updateControls();
+  saveSettings();
+});
+
+// --- Stepper buttons and typed minutes/seconds ---
+const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
+
+stepperButtons.forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const input = el(btn.dataset.target);
+    input.value = clamp((Number(input.value) || 0) + Number(btn.dataset.delta), 0, 59);
+    saveSettings();
+  });
+});
+
+[minutesInput, secondsInput].forEach((input) => {
+  input.addEventListener('blur', () => {
+    const value = Math.round(Number(input.value));
+    input.value = Number.isFinite(value) ? clamp(value, 0, 59) : 0;
+    saveSettings();
+  });
+});
+
 // --- Start/stop ---
 shutterBtn.addEventListener('click', async () => {
   showMessage('');
   shutterBtn.disabled = true;
   try {
     if (isRunning) await api('/api/stop', { method: 'POST' });
-    else await api('/api/start', { method: 'POST', body: currentSettings() });
+    else {
+      saveSettings();
+      await api('/api/start', { method: 'POST', body: currentSettings() });
+    }
   } catch (err) {
     showMessage(err.message);
   } finally {
@@ -105,26 +167,71 @@ shutterBtn.addEventListener('click', async () => {
   }
 });
 
-// --- Connect flow ---
-connectBtn.addEventListener('click', async () => {
-  if (isConnected) return; // already connected, nothing to do from this button
-  connectModal.classList.add('open');
-  try {
-    const { found } = await api('/api/discover');
-    if (found.length > 0) hostInput.value = found[0].host;
-  } catch {
-    // discovery is optional — manual entry still works
-  }
-});
+// --- Connect / disconnect dialog ---
+let discoveryRun = 0;
 
-modalCancel.addEventListener('click', () => connectModal.classList.remove('open'));
+function openModal() {
+  const connected = connection.state === 'connected';
+  connectView.hidden = connected;
+  disconnectView.hidden = !connected;
+  connectModal.classList.add('open');
+
+  if (connected) {
+    connectedInfo.textContent = [connection.model || 'Camera', connection.host && `at ${connection.host}`].filter(Boolean).join(' ')
+      + (isRunning ? '. Disconnecting stops the running shoot.' : '.');
+    modalDisconnect.focus();
+    return;
+  }
+
+  hostInput.focus();
+  const run = ++discoveryRun;
+  discoveryStatus.textContent = 'Searching for cameras on your network…';
+  api('/api/discover')
+    .then(({ found }) => {
+      if (run !== discoveryRun) return;
+      if (found.length === 0) {
+        discoveryStatus.textContent = 'No camera found automatically — enter its IP address.';
+        return;
+      }
+      discoveryStatus.textContent = `Found a camera at ${found[0].host}.`;
+      if (!hostInput.value.trim()) hostInput.value = found[0].host; // never overwrite what you typed
+    })
+    .catch(() => {
+      if (run === discoveryRun) discoveryStatus.textContent = 'Search unavailable — enter the IP address.';
+    });
+}
+
+function closeModal() {
+  discoveryRun++;
+  connectModal.classList.remove('open');
+  connectBtn.focus();
+}
+
+connectBtn.addEventListener('click', openModal);
+connectModal.querySelectorAll('[data-close]').forEach((btn) => btn.addEventListener('click', closeModal));
+connectModal.addEventListener('click', (event) => { if (event.target === connectModal) closeModal(); });
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && connectModal.classList.contains('open')) closeModal();
+});
+hostInput.addEventListener('keydown', (event) => { if (event.key === 'Enter') modalConnect.click(); });
 
 modalConnect.addEventListener('click', async () => {
   const host = hostInput.value.trim();
-  connectModal.classList.remove('open');
+  closeModal();
   showMessage('');
   try {
     await api('/api/connect', { method: 'POST', body: { host } });
+  } catch (err) {
+    // A failed connection also arrives as a status update; only show
+    // errors that didn't (validation, network).
+    if (!err.data || err.data.state !== 'failed') showMessage(err.message);
+  }
+});
+
+modalDisconnect.addEventListener('click', async () => {
+  closeModal();
+  try {
+    await api('/api/disconnect', { method: 'POST' });
   } catch (err) {
     showMessage(err.message);
   }
@@ -138,9 +245,9 @@ function connectWebSocket() {
 
   ws.onopen = () => {
     opened = true;
-    if (validationMessage.dataset.kind === 'offline') {
+    if (message.dataset.kind === 'offline') {
       showMessage('');
-      delete validationMessage.dataset.kind;
+      delete message.dataset.kind;
     }
   };
 
@@ -158,7 +265,7 @@ function connectWebSocket() {
         await api('/api/state');
       } catch (err) {
         showMessage(err.message);
-        validationMessage.dataset.kind = 'offline';
+        message.dataset.kind = 'offline';
       }
     }
     setTimeout(connectWebSocket, 1000);
@@ -166,48 +273,68 @@ function connectWebSocket() {
 }
 
 function applyConnectionStatus(status) {
-  isConnected = status.state === 'connected';
-  statusDot.className = 'dot ' + (status.state === 'connected' ? 'connected' : status.state === 'connecting' ? 'searching' : status.state === 'failed' ? 'failed' : '');
-  statusLabel.textContent = status.state === 'connected' ? (status.model || 'Camera') : 'Camera';
+  connection = status;
+  const { state } = status;
+  statusDot.className = 'dot ' + (state === 'connected' ? 'connected' : state === 'connecting' ? 'searching' : state === 'failed' ? 'failed' : '');
+  statusLabel.textContent = state === 'connected' ? (status.model || 'Camera') : 'No camera';
   connectBtn.textContent =
-    status.state === 'connected' ? 'Connected' :
-    status.state === 'connecting' ? 'Connecting…' :
-    status.state === 'failed' ? 'Failed — retry' :
-    'Disconnected';
-  if (status.state === 'failed' && status.message) showMessage(`Connection failed: ${status.message}`);
-  else if (status.state === 'disconnected' && status.message) showMessage(status.message);
+    state === 'connected' ? 'Connected' :
+    state === 'connecting' ? 'Connecting…' :
+    state === 'failed' ? 'Retry' :
+    'Connect';
+  connectBtn.classList.toggle('connected', state === 'connected');
+  connectBtn.disabled = state === 'connecting';
+  if (state === 'failed' && status.message) showMessage(`Connection failed: ${status.message}`);
+  else if (state === 'disconnected' && status.message) showMessage(status.message);
 }
 
-const STOP_MESSAGES = {
-  cameraDisconnected: 'Stopped: the camera disconnected.',
-  userDisconnected: 'Stopped: camera disconnected from BulbRemote.',
-  serverShutdown: 'Stopped: the BulbRemote server shut down.',
-};
+function describeStop(state) {
+  const pictures = `${state.shotsTaken} picture${state.shotsTaken === 1 ? '' : 's'}`;
+  switch (state.stopReason) {
+    case 'reachedShotLimit': return [`Finished — ${pictures} taken.`, 'info'];
+    case 'userRequested': return [`Stopped — ${pictures} taken.`, 'info'];
+    case 'cameraDisconnected': return [`Stopped after ${pictures}: the camera disconnected.`, 'error'];
+    case 'userDisconnected': return [`Stopped after ${pictures}: camera disconnected from BulbRemote.`, 'error'];
+    case 'serverShutdown': return [`Stopped after ${pictures}: the BulbRemote server shut down.`, 'error'];
+    default:
+      if (state.stopReason?.startsWith('error:')) return [state.stopReason.replace(/^error: /, ''), 'error'];
+      return null;
+  }
+}
 
-let lastStopReason = null;
+let lastRunKey = null;
 function applySessionState(state) {
+  const wasRunning = isRunning;
   isRunning = state.runState === 'running';
+
   shutterBtn.classList.toggle('running', isRunning);
   shutterBtn.setAttribute('aria-label', isRunning ? 'Stop' : 'Start');
   shotsValue.textContent = state.shotsTaken;
   timerValue.textContent = formatElapsed(state.elapsed);
 
-  if (state.runState === 'stopped' && state.stopReason !== lastStopReason) {
-    if (state.stopReason?.startsWith('error:')) showMessage(state.stopReason.replace(/^error: /, ''));
-    else if (STOP_MESSAGES[state.stopReason]) showMessage(STOP_MESSAGES[state.stopReason]);
-  }
-  lastStopReason = state.stopReason;
+  // The server's settings are the truth while a shoot runs — including one
+  // started from another device or before this page was reloaded.
+  if (isRunning && state.settings && !wasRunning) fillForm(state.settings);
 
-  const controlsDisabled = isRunning;
-  [minutesInput, secondsInput, bulbModeEnabled, bulbDelay, stopAfterEnabled, stopAfterCount, soundAlarmOnDisconnect]
-    .forEach((input) => { input.disabled = controlsDisabled; });
+  // Explain how the last shoot ended, once per change (also after a reload,
+  // so leftover shot/timer numbers make sense).
+  const runKey = `${state.runState}:${state.startedAt}:${state.stopReason}`;
+  if (state.runState === 'stopped' && runKey !== lastRunKey) {
+    const stop = describeStop(state);
+    if (stop) showMessage(...stop);
+  }
+  lastRunKey = runKey;
+
+  updateControls();
 }
 
 function formatElapsed(seconds) {
   const total = Math.floor(seconds || 0);
-  const m = Math.floor(total / 60);
-  const s = total % 60;
-  return `${m}:${String(s).padStart(2, '0')}`;
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = String(total % 60).padStart(2, '0');
+  return h ? `${h}:${String(m).padStart(2, '0')}:${s}` : `${m}:${s}`;
 }
 
+updateControls();
 connectWebSocket();

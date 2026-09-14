@@ -4,6 +4,7 @@ import { createServer } from 'node:http';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import net from 'node:net';
+import { fileURLToPath } from 'node:url';
 
 import { discoverCameras } from './cameraDiscovery.js';
 import { hostGuard, requireToken, verifyWebSocketClient, isLoopbackRequest } from './security.js';
@@ -44,6 +45,13 @@ export function createBulbRemoteServer({
   };
   app.get(['/', '/index.html'], serveIndex);
   app.use(express.static(publicDir, { index: false }));
+
+  // Fonts are served locally, not from Google: on the camera's own Wi-Fi
+  // there's no internet, and the UI would fall back to system fonts.
+  for (const pkg of ['dm-sans', 'space-mono']) {
+    const dir = path.dirname(fileURLToPath(import.meta.resolve(`@fontsource/${pkg}/package.json`)));
+    app.use(`/vendor/${pkg}`, express.static(dir, { maxAge: '7d' }));
+  }
 
   const api = express.Router();
   api.use(requireToken(config));
