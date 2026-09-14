@@ -31,9 +31,32 @@ const discoveryStatus = el('discoveryStatus');
 const modalConnect = el('modalConnect');
 const modalDisconnect = el('modalDisconnect');
 const connectedInfo = el('connectedInfo');
+const connectHint = el('connectHint');
 
 let isRunning = false;
 let connection = { state: 'disconnected' };
+let backend = 'mock';
+
+// How each backend finds the camera — drives the connect dialog's wording.
+const CONNECT_COPY = {
+  bluetooth: {
+    hint: 'On the camera: Network › Bluetooth › Bluetooth Function On and Bluetooth Rmt Ctrl On. The first time, also open Pairing. Leave the address empty to find the camera automatically.',
+    placeholder: 'Bluetooth address (optional)',
+    inputmode: 'text',
+    searching: 'Searching for Sony cameras over Bluetooth…',
+    none: 'No Sony camera found yet — check the Bluetooth settings above, or press Connect to search again.',
+    found: (c) => `Found ${c.name}${c.pairingEnabled ? ' (ready to pair)' : ''}.`,
+  },
+  default: {
+    hint: "Enter the IP address shown on your camera's Wi-Fi remote screen.",
+    placeholder: 'e.g. 192.168.122.1',
+    inputmode: 'decimal',
+    searching: 'Searching for cameras on your network…',
+    none: 'No camera found automatically — enter its IP address.',
+    found: (c) => `Found a camera at ${c.host}.`,
+  },
+};
+const connectCopy = () => CONNECT_COPY[backend] || CONNECT_COPY.default;
 
 // --- Access token ---
 // Opened on the server's own computer, the server writes the token into the
@@ -183,17 +206,22 @@ function openModal() {
     return;
   }
 
+  const copy = connectCopy();
+  connectHint.textContent = copy.hint;
+  hostInput.placeholder = copy.placeholder;
+  hostInput.setAttribute('inputmode', copy.inputmode);
   hostInput.focus();
+
   const run = ++discoveryRun;
-  discoveryStatus.textContent = 'Searching for cameras on your network…';
+  discoveryStatus.textContent = copy.searching;
   api('/api/discover')
     .then(({ found }) => {
       if (run !== discoveryRun) return;
       if (found.length === 0) {
-        discoveryStatus.textContent = 'No camera found automatically — enter its IP address.';
+        discoveryStatus.textContent = copy.none;
         return;
       }
-      discoveryStatus.textContent = `Found a camera at ${found[0].host}.`;
+      discoveryStatus.textContent = copy.found(found[0]);
       if (!hostInput.value.trim()) hostInput.value = found[0].host; // never overwrite what you typed
     })
     .catch(() => {
@@ -286,6 +314,8 @@ function applyConnectionStatus(status) {
   connectBtn.disabled = state === 'connecting';
   if (state === 'failed' && status.message) showMessage(`Connection failed: ${status.message}`);
   else if (state === 'disconnected' && status.message) showMessage(status.message);
+  else if (state === 'connecting') showMessage(status.message || 'Connecting to the camera…', 'info');
+  else if (state === 'connected' && !message.classList.contains('error')) showMessage('');
 }
 
 function describeStop(state) {
@@ -338,3 +368,4 @@ function formatElapsed(seconds) {
 
 updateControls();
 connectWebSocket();
+api('/api/state').then((s) => { backend = s.backend || backend; }).catch(() => {});

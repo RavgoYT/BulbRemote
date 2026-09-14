@@ -78,6 +78,8 @@ export function createBulbRemoteServer({
     if (config.backend === 'sony' && !isValidHost(host)) {
       return res.status(400).json({ error: "Enter the camera's IP address, e.g. 192.168.122.1." });
     }
+    // Bluetooth: an empty host means "scan and pick the camera"; the client
+    // validates a typed address itself.
 
     connectInFlight = true;
     setStatus({ state: 'connecting' });
@@ -144,6 +146,18 @@ export function createBulbRemoteServer({
       if (client.readyState === 1) client.send(data);
     }
   }
+
+  // Backends that can drop or need pairing tell us (the Bluetooth client).
+  camera.on?.('pairing', () => {
+    if (connectionStatus.state === 'connecting') {
+      setStatus({ state: 'connecting', message: 'Confirm the pairing on the camera screen.' });
+    }
+  });
+  camera.on?.('disconnected', () => {
+    if (connectionStatus.state === 'connected') {
+      setStatus({ state: 'disconnected', message: 'Lost the Bluetooth connection to the camera.' });
+    }
+  });
 
   engine.on('update', (state) => {
     broadcast({ type: 'sessionState', payload: state });

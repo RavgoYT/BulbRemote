@@ -8,7 +8,11 @@ import path from 'node:path';
  * PowerShell, cmd, bash and npm scripts) with environment variables as a
  * fallback.
  *
- *   --backend=mock|sony|gphoto2   BULBREMOTE_BACKEND   default mock
+ *   --backend=mock|bluetooth|sony|gphoto2
+ *                                 BULBREMOTE_BACKEND   default mock
+ *   --bulb-style=toggle|hold      BULBREMOTE_BULB_STYLE
+ *                                                      how a Bluetooth bulb exposure is
+ *                                                      opened/closed; default toggle
  *   --port=8787                   PORT                 default 8787
  *   --lan                         BULBREMOTE_LAN=1     listen on the local network
  *                                                      (e.g. to use your phone)
@@ -16,13 +20,15 @@ import path from 'node:path';
  *                                                      saved to .bulbremote-token
  *                                                      if not given
  */
-export const BACKENDS = ['mock', 'sony', 'gphoto2'];
+export const BACKENDS = ['mock', 'bluetooth', 'sony', 'gphoto2'];
+export const BULB_STYLES = ['toggle', 'hold'];
 
 export function loadConfig(rootDir, argv = process.argv.slice(2), env = process.env) {
   const { values } = parseArgs({
     args: argv,
     options: {
       backend: { type: 'string' },
+      'bulb-style': { type: 'string' },
       port: { type: 'string' },
       lan: { type: 'boolean' },
       token: { type: 'string' },
@@ -35,6 +41,11 @@ export function loadConfig(rootDir, argv = process.argv.slice(2), env = process.
     throw new Error(`Unknown backend "${backend}". Use one of: ${BACKENDS.join(', ')}.`);
   }
 
+  const bulbStyle = (values['bulb-style'] ?? env.BULBREMOTE_BULB_STYLE ?? 'toggle').toLowerCase();
+  if (!BULB_STYLES.includes(bulbStyle)) {
+    throw new Error(`Unknown bulb style "${bulbStyle}". Use one of: ${BULB_STYLES.join(', ')}.`);
+  }
+
   const port = Number(values.port ?? env.PORT ?? 8787);
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
     throw new Error(`Invalid port "${values.port ?? env.PORT}".`);
@@ -43,7 +54,7 @@ export function loadConfig(rootDir, argv = process.argv.slice(2), env = process.
   const lan = values.lan ?? ['1', 'true', 'yes'].includes(String(env.BULBREMOTE_LAN).toLowerCase());
   const token = values.token ?? env.BULBREMOTE_TOKEN ?? loadOrCreateToken(rootDir);
 
-  return { backend, port, lan, host: lan ? '0.0.0.0' : '127.0.0.1', token };
+  return { backend, bulbStyle, port, lan, host: lan ? '0.0.0.0' : '127.0.0.1', token };
 }
 
 // Saved so a phone bookmark with ?token=... keeps working across restarts.

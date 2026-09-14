@@ -8,6 +8,8 @@ import WebSocket from 'ws';
 import { createBulbRemoteServer } from '../server/app.js';
 import { IntervalometerEngine } from '../server/intervalometerEngine.js';
 import { MockCameraClient } from '../server/mockCameraClient.js';
+import { SonyBleCameraClient } from '../server/ble/sonyBleCameraClient.js';
+import { FakeSonyBleCamera } from './fakeSonyBleCamera.js';
 
 const publicDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
 const TOKEN = 'a'.repeat(32);
@@ -146,6 +148,42 @@ test('sony backend requires a valid host', async () => {
   try {
     assert.equal((await other.call('/api/connect', { method: 'POST', body: {} })).status, 400);
     assert.equal((await other.call('/api/connect', { method: 'POST', body: { host: 'not a host!' } })).status, 400);
+  } finally {
+    await other.close();
+  }
+});
+
+test('bluetooth backend: discover, connect without an address, bulb shot, pairing status', async () => {
+  const fake = new FakeSonyBleCamera({ bulb: true, latencyMs: 1 });
+  const camera = new SonyBleCameraClient({ transport: fake, log: quietLog, timing: { scanMs: 5, interCommandMs: 0, shutterConfirmMs: 150 } });
+  const other = await startServer({ backend: 'bluetooth', camera, discover: () => camera.discover() });
+  try {
+    const statuses = [];
+    camera.on('pairing', () => statuses.push('pairing'));
+
+    const discover = await other.call('/api/discover');
+    assert.equal(discover.status, 200);
+    assert.deepEqual(discover.data.found.map((c) => c.name), ['ILCE-7CR']);
+
+    fake.connect = async function (address) {
+      this.emit('pairing', { state: 'requested' });
+      return FakeSonyBleCamera.prototype.connect.call(this, address);
+    };
+    const connect = await other.call('/api/connect', { method: 'POST', body: { host: '' } });
+    assert.equal(connect.status, 200);
+    assert.equal(connect.data.model, 'ILCE-7CR');
+    assert.deepEqual(statuses, ['pairing']);
+
+    const start = await other.call('/api/start', { method: 'POST', body: { ...SETTINGS, seconds: 30, bulbModeEnabled: true, bulbDelaySeconds: 20 } });
+    assert.equal(start.status, 200);
+    await new Promise((r) => setTimeout(r, 150));
+    assert.equal(fake.exposing, true);
+    assert.equal((await other.call('/api/stop', { method: 'POST' })).status, 200);
+    assert.equal(fake.exposing, false);
+    assert.deepEqual(fake.violations, []);
+
+    fake.drop();
+    assert.equal(other.getConnectionStatus().state, 'disconnected');
   } finally {
     await other.close();
   }

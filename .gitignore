@@ -7,3 +7,4 @@ Thumbs.db
 *.pcap
 *.pcapng
 .bulbremote-token
+.cache/

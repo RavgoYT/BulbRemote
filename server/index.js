@@ -6,6 +6,8 @@ import { loadConfig } from './config.js';
 import { MockCameraClient } from './mockCameraClient.js';
 import { SonyCameraClient } from './sonyCameraClient.js';
 import { Gphoto2Client } from './gphoto2Client.js';
+import { SonyBleCameraClient } from './ble/sonyBleCameraClient.js';
+import { WindowsBleTransport } from './ble/windowsBleTransport.js';
 import { IntervalometerEngine } from './intervalometerEngine.js';
 import { KeepAwake } from './keepAwake.js';
 import { createBulbRemoteServer } from './app.js';
@@ -22,9 +24,10 @@ try {
 }
 
 // Starts on the mock so `npm start` gives you a fully working demo with zero
-// hardware. `npm run start:sony` / `npm run start:usb` pick the others.
+// hardware. `npm run start:bluetooth` / `start:sony` / `start:usb` pick the others.
 const camera = {
   mock: () => new MockCameraClient(),
+  bluetooth: () => new SonyBleCameraClient({ transport: new WindowsBleTransport(), bulbStyle: config.bulbStyle }),
   sony: () => new SonyCameraClient(),
   gphoto2: () => new Gphoto2Client(),
 }[config.backend]();
@@ -37,6 +40,8 @@ const { server } = createBulbRemoteServer({
   config,
   keepAwake,
   publicDir: path.join(rootDir, 'public'),
+  // Bluetooth finds cameras by scanning; the network backends use SSDP.
+  ...(typeof camera.discover === 'function' ? { discover: () => camera.discover() } : {}),
 });
 
 // ── Crash and shutdown safety ───────────────────────────────────────────────
@@ -98,6 +103,7 @@ server.on('error', (err) => {
 
 server.listen(config.port, config.host, () => {
   console.log(`BulbRemote running — backend: ${config.backend} (${camera.displayName})`);
+  if (config.backend === 'bluetooth') console.log(`  Bulb style: ${config.bulbStyle} (--bulb-style=toggle|hold)`);
   console.log(`  On this computer:  http://localhost:${config.port}`);
   if (config.lan) {
     const addresses = Object.values(os.networkInterfaces()).flat()

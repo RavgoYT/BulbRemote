@@ -20,13 +20,18 @@ server via WebSocket + a few HTTP endpoints.
 The shoot runs in the server, not the tab — closing or reloading the browser
 doesn't interrupt it.
 
-The `<--?-->` leg is one of three interchangeable backends:
+The `<--?-->` leg is one of four interchangeable backends:
 
 | Backend | Start with | Transport | Status |
 |---|---|---|---|
 | `mock` | `npm start` | none (in-memory) | ✅ works today |
+| `bluetooth` | `npm run start:bluetooth` | Bluetooth LE (Sony remote protocol) | ✅ built and tested against a simulated camera; Windows only for now; 🚧 not yet tried on a real a7CR |
 | `sony` | `npm run start:sony` | Wi-Fi, PTP-IP over TCP | ✅ handshake/session written to spec, 🚧 bulb opcodes unverified |
 | `gphoto2` | `npm run start:usb` | USB, via the `gphoto2` CLI | 🚧 config keys unconfirmed; needs WSL on Windows |
+
+**Bluetooth is the recommended backend** — it's how phone intervalometer
+apps for Sony work, uses far less camera battery than Wi-Fi, and needs only
+two camera settings.
 
 ## Quick start (Windows)
 
@@ -59,7 +64,8 @@ npm start -- --backend=sony --port=9000
 
 | Flag | Env variable | Default | What it does |
 |---|---|---|---|
-| `--backend=mock\|sony\|gphoto2` | `BULBREMOTE_BACKEND` | `mock` | which camera backend to use |
+| `--backend=mock\|bluetooth\|sony\|gphoto2` | `BULBREMOTE_BACKEND` | `mock` | which camera backend to use |
+| `--bulb-style=toggle\|hold` | `BULBREMOTE_BULB_STYLE` | `toggle` | how a Bluetooth bulb exposure is opened and closed (see below) |
 | `--port=N` | `PORT` | `8787` | HTTP port |
 | `--lan` | `BULBREMOTE_LAN=1` | off | also listen on your local network |
 | `--token=...` | `BULBREMOTE_TOKEN` | generated | access token (see below) |
@@ -68,6 +74,61 @@ Setting an env variable in PowerShell: `$env:PORT = 9000; npm start`.
 
 `npm run dev` restarts the server when you edit a file. `npm test` runs the
 test suite.
+
+## Bluetooth (recommended)
+
+### Camera setup (a7CR menu names; similar on other recent Sony bodies)
+
+1. **Network › Bluetooth › Bluetooth Function**: On
+2. **Network › Bluetooth › Bluetooth Rmt Ctrl**: On
+   (enabling other remotes, like the IR remote, can switch this off again)
+3. First time only: **Network › Bluetooth › Pairing** — keep this screen open
+   while BulbRemote connects, and press OK if the camera asks.
+4. For bulb shots: mode **M**, shutter speed **BULB**, **BULB Timer off**
+   (Exposure/Color › Exposure › BULB Timer Settings), drive mode **Single**.
+5. For long shoots, set **Power Save Start Time** / Auto Power Off to the
+   longest option, and use manual focus at night — if autofocus can't lock,
+   the camera won't take the picture.
+
+### Check it works
+
+```powershell
+npm run bluetooth:check                 # scans; lists Sony cameras it can see
+npm run bluetooth:check -- --shutter    # connects and takes ONE normal photo
+npm run start:bluetooth                 # the app
+```
+
+In the app, press **Connect** and leave the address empty — it finds the
+camera itself.
+
+### How it works
+
+- Windows' own Bluetooth stack does the talking. On first use the server
+  compiles a small helper (`server/ble/windows/BleBridge.cs`) with the C#
+  compiler built into Windows and caches it in `.cache/`. Nothing to install,
+  and it works on ARM laptops, where Node's Bluetooth libraries have no
+  prebuilt versions.
+- The Sony remote protocol (`server/ble/sonyBleProtocol.js`) is the one the
+  RMT-P1BT remote uses. It isn't published by Sony; the values are
+  cross-checked across open-source projects: freemote, furble, alpharemote
+  and puckjs-sony-remote.
+- Every photo is sent as *half press → full press → full release → half
+  release*, and the app waits for the camera to report that its shutter
+  fired. If it doesn't, you get an error instead of a silently missed frame.
+
+### Bulb style
+
+Two open-source projects report that on Sony bodies a remote bulb exposure
+is **click to open, click again to close** (`--bulb-style=toggle`, the
+default). This hasn't been confirmed on the a7CR yet. If a test bulb shot
+doesn't close when expected, stop the app, close the shutter on the camera,
+and try `npm run start:bluetooth -- --bulb-style=hold` (press to open,
+release to close).
+
+With toggle-style bulb, the app never "clicks again just in case": if the
+Bluetooth link drops in the middle of a command, it reports that the shutter
+state is unknown and asks you to check the camera, rather than risk opening
+a new exposure.
 
 ## Using it from your phone
 
@@ -173,9 +234,14 @@ server/
   security.js              token, Host and Origin checks
   intervalometerEngine.js  shooting loop + settings validation
   keepAwake.js             stop the computer sleeping during a shoot
+  ble/sonyBleProtocol.js   Sony Bluetooth remote: UUIDs, commands, parsing
+  ble/sonyBleCameraClient.js  Bluetooth camera backend (press/release safety)
+  ble/windowsBleTransport.js  builds + talks to the Windows Bluetooth helper
+  ble/windows/BleBridge.cs    the helper (scan, pair, connect, write, notify)
   cameraDiscovery.js       SSDP search
   mockCameraClient.js, sonyCameraClient.js, gphoto2Client.js   backends
   ptpip.js, ptpipConnection.js, ptpOperation.js, sonyOpcodes.js
 public/                    the browser UI
-test/                      node:test suites (npm test)
+scripts/bluetooth-check.js Bluetooth diagnostics (npm run bluetooth:check)
+test/                      node:test suites (npm test), incl. a simulated Sony camera
 ```

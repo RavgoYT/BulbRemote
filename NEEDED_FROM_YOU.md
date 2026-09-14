@@ -1,71 +1,61 @@
 # What I need from you
 
-### 1. Node.js on your Windows PC
-In PowerShell: `winget install OpenJS.NodeJS.LTS` (or the LTS installer from
-nodejs.org). Node 20 or newer. Open a new PowerShell window afterwards so
-`node` and `npm` are on your PATH.
+The Bluetooth backend is built and tested against a simulated camera. What's
+left is confirming it on the real a7CR. Go in order; each step checks one
+thing, and none risk a stuck shutter.
 
-### 2. Try it running against the mock first
+### 1. Camera settings
+- Network › Bluetooth › **Bluetooth Function**: On
+- Network › Bluetooth › **Bluetooth Rmt Ctrl**: On
+- Network › Bluetooth › **Pairing** — open this screen for the first
+  connection only
+
+### 2. Can the PC see the camera?
 ```powershell
-npm install
-npm start
+npm run bluetooth:check
 ```
-Open `http://localhost:8787` and confirm the UI feels right before we wire up
-real hardware. Just refresh the tab after UI changes, or use `npm run dev` to
-auto-restart the server when server files change.
+**Send me:** the line it prints for the camera (name, `READY TO PAIR` or
+not, protocol and mode byte), or the "No Sony camera found" message.
 
-### 3. Pick a backend to actually test, and gather what it needs
-
-**If Wi-Fi first (easiest on Windows — no extra installs):**
-- Put the camera in PC remote over Wi-Fi mode, and connect the PC to the
-  camera's network (or put both on the same router). Note the IP the camera
-  shows on its screen.
-- `npm run start:sony`, click **Disconnected** → enter that IP → **Connect**.
-- Tell me what happens. OpenSession succeeding is a good sign the transport
-  layer is solid, even before bulb control works. If it fails, copy the
-  error from the page and the server window.
-
-**If USB first:**
-Needs WSL + usbipd-win on Windows — follow README → "USB on Windows". Then:
+### 3. Does one normal photo work?
+Camera in any normal mode (not BULB), manual focus, pairing screen open:
 ```powershell
-wsl gphoto2 --auto-detect     # camera should show up over USB
-wsl gphoto2 --list-config     # find the actual bulb-related config key
+npm run bluetooth:check -- --shutter
 ```
-Send me what `--list-config` shows (specifically anything with "bulb",
-"shutter", "release", "capture" or "exposure" in the name) and I'll correct
-`server/gphoto2Client.js`.
+Press OK on the camera if it asks to pair.
+**Send me:** the whole output, especially the `camera says:` lines, and
+whether a photo was actually taken.
 
-### 4. Getting the real Sony commands
+### 4. Which bulb style does the a7CR use?
+Camera in **M**, shutter **BULB**, **BULB Timer off**, drive **Single**,
+manual focus. Lens cap on is fine.
+```powershell
+npm run start:bluetooth
+```
+Open `http://localhost:8787`, Connect (address empty), set BULB mode on with
+**5 seconds delay**, interval 0:20, **Stop after 1** picture, press start.
+Watch the camera:
+- The exposure ends after about 5 s → the default (`toggle`) is right. 🎉
+- It keeps exposing → press stop in the app. If the camera is *still*
+  exposing, end it on the camera. Then restart with
+  `npm run start:bluetooth -- --bulb-style=hold` and try again.
 
-A Windows PC's Wi-Fi card generally **can't see traffic between your phone and
-the camera** (that needs monitor mode), so capturing Sony's phone app from the
-PC won't work. Capture Sony software running *on the PC* instead — Wireshark
-always sees the computer's own traffic:
+**Send me:** which one worked, and the message the app showed.
 
-1. Install Wireshark (`winget install WiresharkFoundation.Wireshark`). For USB
-   captures, tick USBPcap in its installer.
-2. Install Sony **Imaging Edge Desktop** (its "Remote" app does PC tethered
-   shooting) and connect it to the camera over Wi-Fi or USB.
-3. Start a Wireshark capture — on the Wi-Fi adapter with filter
-   `tcp.port == 15740`, or on USBPcap for USB.
-4. In Imaging Edge Remote, take a bulb shot (set BULB on the camera, press and
-   hold the shutter in the app for a few seconds, release).
-5. Stop the capture, File → Save As `.pcapng`, and send it over. I'll fill in
-   `server/sonyOpcodes.js` from the real frames.
-
-Also worth a look: Sony's Camera Remote SDK download page — whether it lists
-the a7CR and whether individuals can download it. If yes, that may skip
-reverse-engineering entirely.
-
-### 5. Decisions I defaulted on (override anytime)
-- Port `8787` — `npm start -- --port=9000`.
-- Backend: mock, until you tell me which of the other two to switch to.
-- Local-only by default. `npm run start:lan` to use your phone; it needs the
-  token link the server prints. Allow Node.js through Windows Firewall on
-  Private networks when asked.
+### 5. A short real timelapse
+Once step 4 works: BULB 5 s, interval 0:15, stop after 10. Leave it alone.
+**Send me:** did all 10 frames get taken, and did the app say
+"Finished — 10 pictures taken."?
 
 ---
 
-Once you've got either the gphoto2 config keys, a connect attempt result, or a
-packet capture, send them over and I'll make the real backend actually work
-instead of guessing.
+### Decisions I defaulted on (override anytime)
+- Bluetooth runs on Windows only for now (the helper uses Windows' own
+  Bluetooth). macOS/Linux and a native iPhone app come after it's confirmed.
+- Bulb style `toggle`, based on two independent open-source reports — see
+  README › Bluetooth › Bulb style.
+- Local-only by default; `npm run start:lan` to control it from your phone's
+  browser (the PC still talks to the camera).
+- The Wi-Fi (`sony`) and USB (`gphoto2`) backends are still unfinished and on
+  hold. The Alpha Fairy notes in the session cover what the Wi-Fi one needs,
+  if it's ever wanted.
