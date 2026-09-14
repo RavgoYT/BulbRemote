@@ -18,6 +18,8 @@ function closedByCameraError(message) {
   return err;
 }
 
+const NORMAL_PHOTO_MESSAGE = 'The camera took a normal photo instead of opening a bulb exposure. Set the shutter speed to BULB (mode M).';
+
 const COMMAND_NAMES = {
   '0107': 'half press', '0109': 'full press', '0108': 'full release', '0106': 'half release',
 };
@@ -29,6 +31,7 @@ const DEFAULT_TIMING = {
   shutterConfirmMs: 3000, // after the full press, how long to wait for "shutter open"
   connectAttempts: 3,
   connectRetryMs: 1500,
+  normalPhotoMaxMs: 1500, // camera closing a "bulb" sooner than this = it took a normal photo
 };
 
 function focusNotLockedError(ms) {
@@ -240,7 +243,7 @@ export class SonyBleCameraClient extends EventEmitter {
         // normal photo at its own shutter speed. Nothing is open — and
         // pressing again would just take another photo.
         this._trace('camera closed the shutter by itself right away — not in BULB');
-        throw closedByCameraError('The camera took a normal photo instead of opening a bulb exposure. Set the shutter speed to BULB (mode M).');
+        throw closedByCameraError(NORMAL_PHOTO_MESSAGE);
       }
       this.bulbOpen = true;
       this.openedAt = pressedAt;
@@ -263,10 +266,12 @@ export class SonyBleCameraClient extends EventEmitter {
         const { afterMs } = this.bulbEndedEarly;
         this.bulbEndedEarly = null;
         await this._releaseStuckButtons().catch(() => {});
-        throw closedByCameraError(
-          `The camera ended the exposure by itself after ${(afterMs / 1000).toFixed(1)} s, before BulbRemote closed it. `
-          + 'Set the shutter speed to BULB and turn BULB Timer off.',
-        );
+        // A close within moments of opening is the same "normal photo" case
+        // as above, whose report just arrived a little later.
+        throw closedByCameraError(afterMs < this.timing.normalPhotoMaxMs
+          ? NORMAL_PHOTO_MESSAGE
+          : `The camera ended the exposure by itself after ${(afterMs / 1000).toFixed(1)} s, before BulbRemote closed it. `
+            + 'Set the shutter speed to BULB and turn BULB Timer off.');
       }
       if (!this.bulbOpen) {
         // Nothing open — but a previous close may have been cut off after the

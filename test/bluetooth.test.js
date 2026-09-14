@@ -273,16 +273,37 @@ test('engine + Bluetooth: unconfirmed open stops the run without a second press'
 
 test('bulb: camera not in BULB takes a normal photo — reported, no second press', async () => {
   // bulb: false → the fake camera fires at its own shutter speed: open, then closed.
-  const { camera, client } = await connected({ bulb: false, latencyMs: 5 });
-  await assert.rejects(client.openBulb(), (err) => /normal photo/.test(err.message) && err.shutterClosed === true);
-  await client.closeBulb(); // what the engine does next: must be a no-op
-  assert.equal(camera.pictures, 1, 'exactly one photo, not two');
-  assert.deepEqual(camera.violations, []);
+  // The camera's "closed" report may arrive before openBulb() finishes or
+  // just after; either way the outcome must be the same.
+  for (const reportDelay of [5, 60]) {
+    const { camera, client } = await connected({ bulb: false, latencyMs: 5 });
+    const notifyShutter = camera._notifyShutter.bind(camera);
+    camera._notifyShutter = (active) => (active ? notifyShutter(true) : setTimeout(() => notifyShutter(false), reportDelay));
+
+    let error = null;
+    try {
+      await client.openBulb();
+      await new Promise((r) => setTimeout(r, reportDelay + 30)); // engine is now "exposing"
+      await client.closeBulb();
+    } catch (err) {
+      error = err;
+    }
+    assert.match(error?.message ?? '', /normal photo/, `report delay ${reportDelay} ms`);
+    assert.equal(error.shutterClosed, true);
+    await client.closeBulb(); // any further close is a no-op
+    assert.equal(camera.pictures, 1, 'exactly one photo, not two');
+    assert.equal(camera.writes.filter((w) => w === '0109').length, 1, 'no second full press');
+    assert.deepEqual(camera.violations, []);
+  }
 });
 
 test('bulb: camera ends the exposure by itself (e.g. BULB Timer) — no second press', async () => {
-  const { camera, client } = await connected({ bulb: true, latencyMs: 2 });
+  const { camera, client } = await connected(
+    { bulb: true, latencyMs: 2 },
+    { timing: { scanMs: 10, interCommandMs: 0, focusWaitMs: 150, shutterConfirmMs: 150, normalPhotoMaxMs: 5 } },
+  );
   await client.openBulb();
+  await new Promise((r) => setTimeout(r, 20));
   camera._setExposing(false); // camera closes on its own mid-exposure
   await new Promise((r) => setTimeout(r, 20));
   await assert.rejects(client.closeBulb(), (err) => /ended the exposure by itself/.test(err.message) && err.shutterClosed === true);
