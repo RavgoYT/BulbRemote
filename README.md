@@ -25,7 +25,7 @@ The `<--?-->` leg is one of four interchangeable backends:
 | Backend | Start with | Transport | Status |
 |---|---|---|---|
 | `mock` | `npm start` | none (in-memory) | ✅ works today |
-| `bluetooth` | `npm run start:bluetooth` | Bluetooth LE (Sony remote protocol) | ✅ built and tested against a simulated camera; Windows only for now; 🚧 not yet tried on a real a7CR |
+| `bluetooth` | `npm run start:bluetooth` | Bluetooth LE (Sony remote protocol) | ✅ working on a real a7CR: pairing, photos, bulb timelapses (3 s exposures measured at 2.99–3.01 s); Windows only for now |
 | `sony` | `npm run start:sony` | Wi-Fi, PTP-IP over TCP | ✅ handshake/session written to spec, 🚧 bulb opcodes unverified |
 | `gphoto2` | `npm run start:usb` | USB, via the `gphoto2` CLI | 🚧 config keys unconfirmed; needs WSL on Windows |
 
@@ -87,19 +87,32 @@ test suite.
 4. For bulb shots: mode **M**, shutter speed **BULB**, **BULB Timer off**
    (Exposure/Color › Exposure › BULB Timer Settings), drive mode **Single**.
 5. For long shoots, set **Power Save Start Time** / Auto Power Off to the
-   longest option, and use manual focus at night — if autofocus can't lock,
-   the camera won't take the picture.
+   longest option, and use **manual focus** at night — autofocus works, but
+   if it can't lock the shot is skipped and the run stops.
 
 ### Check it works
 
 ```powershell
 npm run bluetooth:check                 # scans; lists Sony cameras it can see
 npm run bluetooth:check -- --shutter    # connects and takes ONE normal photo
+npm run bluetooth:check -- --bulb       # two 3 s bulb exposures with a timeline
 npm run start:bluetooth                 # the app
 ```
 
 In the app, press **Connect** and leave the address empty — it finds the
 camera itself.
+
+### Settings
+
+- **BULB exposure** (the big minutes : seconds timer) — how long the shutter
+  stays open.
+- **Interval** — seconds to wait after each shot ends before the next one
+  starts. Exposure and interval can't conflict, and every shot gets the same
+  pause for the camera to write the file.
+- Each shot also takes about **1 s** of focusing and Bluetooth commands; the
+  summary line under the settings includes it ("3 shots ≈ 0:18").
+- With BULB mode off, the camera uses its own shutter speed and the interval
+  is the pause between photos.
 
 ### How it works
 
@@ -112,23 +125,31 @@ camera itself.
   RMT-P1BT remote uses. It isn't published by Sony; the values are
   cross-checked across open-source projects: freemote, furble, alpharemote
   and puckjs-sony-remote.
-- Every photo is sent as *half press → full press → full release → half
-  release*, and the app waits for the camera to report that its shutter
-  fired. If it doesn't, you get an error instead of a silently missed frame.
+- Every shot is *half press → wait for focus → full press → full release →
+  half release*. What the a7CR reports (measured):
+  - **Autofocus:** nothing until focus locks (0.1–1.5 s), then "focus
+    locked". A full press sent before that is silently ignored — which is why
+    the app waits. No report within 3 s means autofocus can't lock: the app
+    releases the button and stops with a clear message (nothing was exposed).
+  - **Manual focus:** "not focused" straight away, and the shutter fires.
+  - **Shutter:** "open" about 0.15 s after the full press; "closed" when the
+    exposure really ends (in BULB, about 0.05 s after the closing press).
+- The exposure is timed from the moment the camera acknowledged the opening
+  press, minus the measured Bluetooth delay of the closing press.
 
-### Bulb style
+### Bulb style and safety
 
-Two open-source projects report that on Sony bodies a remote bulb exposure
-is **click to open, click again to close** (`--bulb-style=toggle`, the
-default). This hasn't been confirmed on the a7CR yet. If a test bulb shot
-doesn't close when expected, stop the app, close the shutter on the camera,
-and try `npm run start:bluetooth -- --bulb-style=hold` (press to open,
-release to close).
+On the a7CR a remote bulb exposure is **press to open, press again to
+close** (`--bulb-style=toggle`, the default; confirmed). `--bulb-style=hold`
+(press to open, release to close) remains for other bodies.
 
-With toggle-style bulb, the app never "clicks again just in case": if the
-Bluetooth link drops in the middle of a command, it reports that the shutter
-state is unknown and asks you to check the camera, rather than risk opening
-a new exposure.
+Because a second press can *open* an exposure just as easily as close one,
+the app never presses "just in case". Whenever the camera's reports don't
+confirm what happened — no "open" after the opening press, no "closed" after
+the closing press, or the Bluetooth link dropped mid-command — it stops,
+says the shutter state is unknown, and asks you to check the camera and
+reconnect. And if the camera ends an exposure by itself (not in BULB, or BULB
+Timer on), the app notices the "closed" report and doesn't press again.
 
 ## Using it from your phone
 

@@ -223,7 +223,8 @@ input::placeholder { color: var(--text-3); opacity: 1; }
 /* label | field | suffix | toggle — fixed columns so fields line up across rows. */
 .row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 56px 96px auto;
+  /* Fixed toggle column: rows without a toggle keep the same field position. */
+  grid-template-columns: minmax(0, 1fr) 56px 96px var(--tap);
   align-items: center;
   column-gap: 10px;
   padding: 4px 10px 4px 16px;
@@ -235,6 +236,19 @@ input::placeholder { color: var(--text-3); opacity: 1; }
   font-weight: 400;
 }
 .row-label.wide { grid-column: 1 / 4; }
+.row-note { display: block; font-size: 11px; color: var(--text-2); margin-top: 2px; }
+.row .row-suffix:last-child { grid-column: 3 / 5; }
+
+.summary {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-2);
+  text-align: center;
+  margin: -12px 0 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.duration-row.inactive { opacity: var(--disabled-opacity); }
 
 .row-suffix {
   font-size: 12px;

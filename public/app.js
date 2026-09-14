@@ -6,10 +6,13 @@ const storage = {
   set(key, value) { try { localStorage.setItem(key, value); } catch { /* ignore */ } },
 };
 
-const minutesInput = el('minutes');
-const secondsInput = el('seconds');
+const exposureMinutes = el('exposureMinutes');
+const exposureSeconds = el('exposureSeconds');
+const exposureRow = document.querySelector('.duration-row');
+const exposureCaption = el('exposureCaption');
 const bulbModeEnabled = el('bulbModeEnabled');
-const bulbDelay = el('bulbDelay');
+const gapSeconds = el('gapSeconds');
+const summary = el('summary');
 const stopAfterEnabled = el('stopAfterEnabled');
 const stopAfterCount = el('stopAfterCount');
 const soundAlarmOnDisconnect = el('soundAlarmOnDisconnect');
@@ -104,14 +107,16 @@ async function api(path, { method = 'GET', body } = {}) {
 }
 
 // --- Settings: form <-> object, remembered between visits ---
-const SETTINGS_KEY = 'bulbremote:settings';
+// v2: exposure on the big timer, interval = gap after each shot. Settings
+// saved by the older layout (interval on the big timer) are ignored.
+const SETTINGS_KEY = 'bulbremote:settings:v2';
 
 function currentSettings() {
   return {
-    minutes: Number(minutesInput.value),
-    seconds: Number(secondsInput.value),
     bulbModeEnabled: bulbModeEnabled.checked,
-    bulbDelaySeconds: Number(bulbDelay.value),
+    exposureMinutes: Number(exposureMinutes.value),
+    exposureSeconds: Number(exposureSeconds.value),
+    gapSeconds: Number(gapSeconds.value),
     stopAfterEnabled: stopAfterEnabled.checked,
     stopAfterCount: Number(stopAfterCount.value),
     soundAlarmOnDisconnect: soundAlarmOnDisconnect.checked,
@@ -121,13 +126,15 @@ function currentSettings() {
 function fillForm(settings) {
   if (!settings) return;
   const setNumber = (input, value, min) => { if (Number.isFinite(value) && value >= min) input.value = value; };
-  setNumber(minutesInput, settings.minutes, 0);
-  setNumber(secondsInput, settings.seconds, 0);
-  // The server sends 0 for a disabled option's number; keep the field's own value then.
-  setNumber(bulbDelay, settings.bulbDelaySeconds, 1);
+  // The server sends 0 for a disabled option's numbers; keep the field's own value then.
+  if (settings.bulbModeEnabled) {
+    setNumber(exposureMinutes, settings.exposureMinutes, 0);
+    setNumber(exposureSeconds, settings.exposureSeconds, 0);
+  }
+  setNumber(gapSeconds, settings.gapSeconds, 1);
   setNumber(stopAfterCount, settings.stopAfterCount, 1);
-  bulbModeEnabled.checked = !!settings.bulbModeEnabled;
-  stopAfterEnabled.checked = !!settings.stopAfterEnabled;
+  if (typeof settings.bulbModeEnabled === 'boolean') bulbModeEnabled.checked = settings.bulbModeEnabled;
+  if (typeof settings.stopAfterEnabled === 'boolean') stopAfterEnabled.checked = settings.stopAfterEnabled;
   soundAlarmOnDisconnect.checked = !!settings.soundAlarmOnDisconnect;
 }
 
@@ -137,22 +144,63 @@ function saveSettings() {
 
 try { fillForm(JSON.parse(storage.get(SETTINGS_KEY))); } catch { /* nothing saved yet */ }
 
-// --- Enabled / disabled controls ---
-// While a shoot runs everything is locked, so the screen always shows the
-// settings actually in use. When idle, a number field is only editable if
-// its toggle is on.
-function updateControls() {
-  const lock = isRunning;
-  [minutesInput, secondsInput, bulbModeEnabled, stopAfterEnabled, soundAlarmOnDisconnect, ...stepperButtons]
-    .forEach((control) => { control.disabled = lock; });
-  bulbDelay.disabled = lock || !bulbModeEnabled.checked;
-  stopAfterCount.disabled = lock || !stopAfterEnabled.checked;
+// --- Summary line: what these settings actually do ---
+function formatDuration(totalSeconds) {
+  const s = Math.round(totalSeconds);
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const sec = String(s % 60).padStart(2, '0');
+  return h ? `${h}:${String(m).padStart(2, '0')}:${sec}` : `${m}:${sec}`;
 }
 
-document.querySelector('.content').addEventListener('change', () => {
+function updateSummary() {
+  const s = currentSettings();
+  const gap = Number.isInteger(s.gapSeconds) && s.gapSeconds > 0 ? s.gapSeconds : null;
+  const exposure = s.exposureMinutes * 60 + s.exposureSeconds;
+  if (!gap || (s.bulbModeEnabled && !(exposure > 0))) {
+    summary.textContent = '';
+    return;
+  }
+  const parts = [];
+  // Measured on an a7CR over Bluetooth: focusing plus the open/close
+  // commands add about 1 s per shot on top of exposure + interval.
+  const COMMAND_OVERHEAD_S = 1;
+  if (s.bulbModeEnabled) {
+    const cycle = exposure + gap + COMMAND_OVERHEAD_S;
+    parts.push(`One shot every ≈ ${cycle} s (${exposure} s exposure + ${gap} s interval + ~1 s camera time)`);
+    if (s.stopAfterEnabled && s.stopAfterCount > 0) {
+      parts.push(`${s.stopAfterCount} shots ≈ ${formatDuration(s.stopAfterCount * cycle - gap)}`);
+    }
+  } else {
+    parts.push(`${gap} s between shots, at the camera's own shutter speed`);
+  }
+  summary.textContent = parts.join(' · ');
+}
+
+// --- Enabled / disabled controls ---
+// While a shoot runs everything is locked, so the screen always shows the
+// settings actually in use. When idle, controls that don't apply are dimmed:
+// the exposure timer when BULB mode is off, the count when "stop after" is off.
+function updateControls() {
+  const lock = isRunning;
+  const exposureOn = bulbModeEnabled.checked;
+  [bulbModeEnabled, gapSeconds, stopAfterEnabled, soundAlarmOnDisconnect]
+    .forEach((control) => { control.disabled = lock; });
+  [exposureMinutes, exposureSeconds, ...stepperButtons].forEach((control) => { control.disabled = lock || !exposureOn; });
+  exposureRow.classList.toggle('inactive', !exposureOn);
+  exposureCaption.textContent = exposureOn
+    ? 'BULB exposure — how long the shutter stays open'
+    : "BULB mode is off — the camera uses its own shutter speed";
+  stopAfterCount.disabled = lock || !stopAfterEnabled.checked;
+  updateSummary();
+}
+
+const content = document.querySelector('.content');
+content.addEventListener('change', () => {
   updateControls();
   saveSettings();
 });
+content.addEventListener('input', updateSummary);
 
 // --- Stepper buttons and typed minutes/seconds ---
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
@@ -162,15 +210,24 @@ stepperButtons.forEach((btn) => {
     const input = el(btn.dataset.target);
     input.value = clamp((Number(input.value) || 0) + Number(btn.dataset.delta), 0, 59);
     saveSettings();
+    updateSummary();
   });
 });
 
-[minutesInput, secondsInput].forEach((input) => {
+[exposureMinutes, exposureSeconds].forEach((input) => {
   input.addEventListener('blur', () => {
     const value = Math.round(Number(input.value));
     input.value = Number.isFinite(value) ? clamp(value, 0, 59) : 0;
     saveSettings();
+    updateSummary();
   });
+});
+
+gapSeconds.addEventListener('blur', () => {
+  const value = Math.round(Number(gapSeconds.value));
+  gapSeconds.value = Number.isFinite(value) ? clamp(value, 1, 3600) : 5;
+  saveSettings();
+  updateSummary();
 });
 
 // --- Start/stop ---

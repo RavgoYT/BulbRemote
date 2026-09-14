@@ -12,6 +12,12 @@ const hex = (bytes) => Buffer.from(bytes).toString('hex');
  *   - in 'toggle' bulb mode each full press flips the exposure open/closed;
  *   - in 'hold' mode the exposure lasts while FULL is held;
  *   - commands out of order are recorded as protocol violations.
+ *
+ * Focus, as observed on a real a7CR:
+ *   'mf'       half press → focus:false right away; full press fires.
+ *   'af'       half press → focus:true after focusDelayMs; a full press that
+ *              arrives before focus locks is silently dropped.
+ *   'af-fail'  half press → no focus report ever; full presses are dropped.
  */
 export class FakeSonyBleCamera extends EventEmitter {
   constructor({
@@ -19,11 +25,16 @@ export class FakeSonyBleCamera extends EventEmitter {
     name = 'ILCE-7CR',
     bulb = false, // camera set to BULB?
     bulbStyle = 'toggle',
-    notifies = true,
+    notifies = true, // any notifications at all
+    shutterNotifies = notifies, // shutter open/closed reports
+    focusMode = 'mf',
+    focusDelayMs = 5,
     latencyMs = 2,
   } = {}) {
     super();
-    Object.assign(this, { address, name, bulb, bulbStyle, notifies, latencyMs });
+    Object.assign(this, { address, name, bulb, bulbStyle, notifies, shutterNotifies, focusMode, focusDelayMs, latencyMs });
+    this.focused = false;
+    this.droppedPresses = 0;
     this.writes = []; // hex strings, in order
     this.violations = [];
     this.half = false;
@@ -106,11 +117,18 @@ export class FakeSonyBleCamera extends EventEmitter {
       case '0107': // half down
         if (this.half) this.violations.push('half pressed twice');
         this.half = true;
+        this._startFocus();
         break;
       case '0109': // full down
         if (!this.half) this.violations.push('full pressed without half');
         if (this.full) this.violations.push('full pressed twice');
         this.full = true;
+        // Real a7CR: a full press before focus lock does nothing — except
+        // while a bulb exposure is open, where it ends it straight away.
+        if (this.focusMode !== 'mf' && !this.focused && !this.exposing) {
+          this.droppedPresses++;
+          break;
+        }
         this._shutterPressed();
         break;
       case '0108': // full up
@@ -121,6 +139,9 @@ export class FakeSonyBleCamera extends EventEmitter {
       case '0106': // half up
         if (this.full) this.violations.push('half released before full');
         this.half = false;
+        clearTimeout(this._focusTimer);
+        if (this.focused || this.focusMode === 'mf') this._notify([0x02, 0x3f, 0x00]);
+        this.focused = false;
         break;
       default:
         this.violations.push(`unknown command ${code}`);
@@ -148,8 +169,25 @@ export class FakeSonyBleCamera extends EventEmitter {
     this._notifyShutter(open);
   }
 
+  _startFocus() {
+    if (this.focusMode === 'mf') {
+      this._notify([0x02, 0x3f, 0x00]);
+    } else if (this.focusMode === 'af') {
+      this._focusTimer = setTimeout(() => {
+        if (!this.half) return;
+        this.focused = true;
+        this._notify([0x02, 0x3f, 0x20]);
+      }, this.focusDelayMs);
+    } // 'af-fail': hunts forever, reports nothing
+  }
+
   _notifyShutter(active) {
+    if (!this.shutterNotifies) return;
+    this._notify([0x02, 0xa0, active ? 0x20 : 0x00]);
+  }
+
+  _notify(bytes) {
     if (!this.notifies || !this.subscribed) return;
-    setTimeout(() => this.emit('notify', { characteristic: STATUS_CHARACTERISTIC, data: hex([0x02, 0xa0, active ? 0x20 : 0x00]) }), this.latencyMs);
+    setTimeout(() => this.emit('notify', { characteristic: STATUS_CHARACTERISTIC, data: hex(bytes) }), this.latencyMs);
   }
 }

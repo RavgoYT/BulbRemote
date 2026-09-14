@@ -14,7 +14,7 @@ import { FakeSonyBleCamera } from './fakeSonyBleCamera.js';
 const publicDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
 const TOKEN = 'a'.repeat(32);
 const SETTINGS = {
-  minutes: 0, seconds: 30, bulbModeEnabled: false, bulbDelaySeconds: 1,
+  bulbModeEnabled: false, exposureMinutes: 0, exposureSeconds: 1, gapSeconds: 30,
   stopAfterEnabled: false, stopAfterCount: 1, soundAlarmOnDisconnect: false,
 };
 const quietLog = { error() {}, warn() {}, log() {} };
@@ -93,7 +93,7 @@ test('connect, bad settings, double start, stop', async () => {
 
   const empty = await s.call('/api/start', { method: 'POST' });
   assert.equal(empty.status, 400);
-  const negative = await s.call('/api/start', { method: 'POST', body: { ...SETTINGS, minutes: -1 } });
+  const negative = await s.call('/api/start', { method: 'POST', body: { ...SETTINGS, gapSeconds: -1 } });
   assert.equal(negative.status, 400);
   assert.equal(s.engine.state.shotsTaken, 0);
 
@@ -174,7 +174,7 @@ test('bluetooth backend: discover, connect without an address, bulb shot, pairin
     assert.equal(connect.data.model, 'ILCE-7CR');
     assert.deepEqual(statuses, ['pairing']);
 
-    const start = await other.call('/api/start', { method: 'POST', body: { ...SETTINGS, seconds: 30, bulbModeEnabled: true, bulbDelaySeconds: 20 } });
+    const start = await other.call('/api/start', { method: 'POST', body: { ...SETTINGS, bulbModeEnabled: true, exposureSeconds: 20, gapSeconds: 10 } });
     assert.equal(start.status, 200);
     await new Promise((r) => setTimeout(r, 150));
     assert.equal(fake.exposing, true);

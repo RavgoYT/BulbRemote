@@ -17,14 +17,19 @@ import { EventEmitter } from 'node:events';
  *   - Every way a run ends goes through _finish(), which stops the ticker.
  *   - If openBulb() was sent, closeBulb() is attempted (with retries) no
  *     matter how the exposure ends — stop, error, or disconnect.
- *   - Shots are scheduled on absolute times (start + n × interval), so camera
- *     latency doesn't accumulate as drift over a long timelapse.
+ *
+ * Timing model: the interval is the *gap* after each shot — the next shot
+ * starts `gapSeconds` after the previous one ended (after the bulb closed, or
+ * after the camera confirmed a normal photo). Exposure + gap can therefore
+ * never conflict, and every shot gets the same breathing room for the camera
+ * to write the file.
  */
 
 export const LIMITS = {
-  maxMinutes: 59,
-  maxSeconds: 59,
-  maxBulbSeconds: 3599,
+  maxExposureMinutes: 59,
+  maxExposureSeconds: 59,
+  minGapSeconds: 1, // Sony bodies miss the next press with no pause at all
+  maxGapSeconds: 3600,
   maxStopAfterCount: 100000,
 };
 
@@ -96,7 +101,7 @@ export class IntervalometerEngine extends EventEmitter {
     });
     this._startTick(startedAt);
 
-    this._loopDone = this._runLoop(runId, settings, startedAt).catch((err) => {
+    this._loopDone = this._runLoop(runId, settings).catch((err) => {
       if (runId === this._runId) this._finish(`error: ${err.message}`);
       // A stuck-open shutter must be reported even if the user already
       // pressed stop (which made this loop stale).
@@ -163,7 +168,7 @@ export class IntervalometerEngine extends EventEmitter {
       } catch (err) {
         // A backend can say retrying is unsafe (e.g. a toggle-style remote,
         // where another press could open the shutter instead of closing it).
-        if (err.retryable === false) throw err;
+        if (err.retryable === false || err.shutterClosed) throw err;
         lastError = err;
         if (attempt < CLOSE_BULB_ATTEMPTS) await wait(this.closeBulbRetryMs);
       }
@@ -186,7 +191,7 @@ export class IntervalometerEngine extends EventEmitter {
       const openedAt = typeof opened?.openedAt === 'number' ? opened.openedAt : Date.now();
       const closeLeadMs = Number.isFinite(this.camera.bulbCloseLeadMs) ? this.camera.bulbCloseLeadMs : 0;
       if (runId === this._runId) this._set({ exposing: true });
-      await this._sleep(openedAt + settings.bulbDelaySeconds * this.secondMs - closeLeadMs - Date.now());
+      await this._sleep(openedAt + settings.exposureTotalSeconds * this.secondMs - closeLeadMs - Date.now());
     } catch (err) {
       exposureError = err;
     }
@@ -194,6 +199,12 @@ export class IntervalometerEngine extends EventEmitter {
     try {
       await this._closeBulbWithRetry();
     } catch (closeError) {
+      // The backend knows the shutter is closed (e.g. the camera ended the
+      // exposure itself) — report it, but it's not a stuck shutter.
+      if (closeError.shutterClosed) {
+        this._bulbOpen = false;
+        throw closeError;
+      }
       closeError.bulbStuck = true;
       if (exposureError) {
         closeError.message = closeError.retryable === false
@@ -207,10 +218,9 @@ export class IntervalometerEngine extends EventEmitter {
     if (exposureError) throw exposureError;
   }
 
-  async _runLoop(runId, settings, startedAt) {
-    const intervalMs = (settings.minutes * 60 + settings.seconds) * this.secondMs;
+  async _runLoop(runId, settings) {
+    const gapMs = settings.gapSeconds * this.secondMs;
     const live = () => runId === this._runId;
-    let shotIndex = 0;
 
     while (live()) {
       const reachable = await this.camera.isReachable();
@@ -231,11 +241,8 @@ export class IntervalometerEngine extends EventEmitter {
         return;
       }
 
-      // Next slot on the absolute grid. If a shot overran one or more slots,
-      // skip to the next future slot rather than firing a catch-up burst.
-      const now = Date.now();
-      shotIndex = Math.max(shotIndex + 1, Math.ceil((now - startedAt) / intervalMs));
-      const nextShotAt = startedAt + shotIndex * intervalMs;
+      // The gap runs from the end of this shot.
+      const nextShotAt = Date.now() + gapMs;
       this._set({ nextShotAt });
       await this._sleep(nextShotAt - Date.now());
     }
@@ -259,30 +266,28 @@ export function validateSettings(raw) {
   };
   const bool = (key) => raw[key] === true;
 
-  const minutes = int('minutes', 'Minutes', 0, LIMITS.maxMinutes);
-  if (minutes.error) return minutes;
-  const seconds = int('seconds', 'Seconds', 0, LIMITS.maxSeconds);
-  if (seconds.error) return seconds;
-  const intervalSeconds = minutes.value * 60 + seconds.value;
-  if (intervalSeconds <= 0) return { error: 'Interval must be greater than 0 seconds.' };
+  const gap = int('gapSeconds', 'Interval', LIMITS.minGapSeconds, LIMITS.maxGapSeconds);
+  if (gap.error) return gap;
 
   const settings = {
-    minutes: minutes.value,
-    seconds: seconds.value,
     bulbModeEnabled: bool('bulbModeEnabled'),
-    bulbDelaySeconds: 0,
+    exposureMinutes: 0,
+    exposureSeconds: 0,
+    exposureTotalSeconds: 0,
+    gapSeconds: gap.value,
     stopAfterEnabled: bool('stopAfterEnabled'),
     stopAfterCount: 0,
     soundAlarmOnDisconnect: bool('soundAlarmOnDisconnect'),
   };
 
   if (settings.bulbModeEnabled) {
-    const bulb = int('bulbDelaySeconds', 'Bulb exposure', 1, LIMITS.maxBulbSeconds);
-    if (bulb.error) return bulb;
-    if (bulb.value >= intervalSeconds) {
-      return { error: `A ${bulb.value} s exposure needs an interval longer than ${bulb.value} s — the interval is the time from one shot's start to the next.` };
-    }
-    settings.bulbDelaySeconds = bulb.value;
+    const minutes = int('exposureMinutes', 'Exposure minutes', 0, LIMITS.maxExposureMinutes);
+    if (minutes.error) return minutes;
+    const seconds = int('exposureSeconds', 'Exposure seconds', 0, LIMITS.maxExposureSeconds);
+    if (seconds.error) return seconds;
+    const total = minutes.value * 60 + seconds.value;
+    if (total <= 0) return { error: 'BULB exposure must be at least 1 second.' };
+    Object.assign(settings, { exposureMinutes: minutes.value, exposureSeconds: seconds.value, exposureTotalSeconds: total });
   }
 
   if (settings.stopAfterEnabled) {

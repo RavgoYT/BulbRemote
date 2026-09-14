@@ -7,13 +7,17 @@ import { IntervalometerEngine } from '../server/intervalometerEngine.js';
 import { FakeSonyBleCamera } from './fakeSonyBleCamera.js';
 
 const quietLog = { warn() {}, error() {}, log() {} };
+const bulbSettings = (exposureSeconds, gapSeconds, extra = {}) => ({
+  bulbModeEnabled: true, exposureMinutes: 0, exposureSeconds, gapSeconds,
+  stopAfterEnabled: false, stopAfterCount: 1, soundAlarmOnDisconnect: false, ...extra,
+});
 const PHOTO = ['0107', '0109', '0108', '0106']; // half down, full down, full up, half up
 
 function makeClient(camera, options = {}) {
   return new SonyBleCameraClient({
     transport: camera,
     log: quietLog,
-    timing: { scanMs: 10, interCommandMs: 0, shutterConfirmMs: 150 },
+    timing: { scanMs: 10, interCommandMs: 0, focusWaitMs: 150, shutterConfirmMs: 150 },
     ...options,
   });
 }
@@ -82,6 +86,28 @@ test('connect with no address finds the camera and subscribes to status', async 
   assert.equal(client.displayName, 'ILCE-7CR');
 });
 
+test('connect retries a transient "Unreachable" from Windows', async () => {
+  const camera = new FakeSonyBleCamera();
+  let failures = 1;
+  const subscribe = camera.subscribe.bind(camera);
+  camera.subscribe = async (...args) => {
+    if (failures-- > 0) throw new Error('Could not read camera services (Unreachable).');
+    return subscribe(...args);
+  };
+  const client = makeClient(camera, { timing: { scanMs: 10, interCommandMs: 0, focusWaitMs: 150, shutterConfirmMs: 150, connectRetryMs: 5 } });
+  await client.connect({});
+  assert.equal(client.isReachable(), true);
+});
+
+test('connect does not retry real configuration errors', async () => {
+  const camera = new FakeSonyBleCamera();
+  let calls = 0;
+  camera.subscribe = async () => { calls++; throw new Error('The camera does not offer the remote control service.'); };
+  const client = makeClient(camera, { timing: { scanMs: 10, interCommandMs: 0, connectRetryMs: 5 } });
+  await assert.rejects(client.connect({}), /remote control service/);
+  assert.equal(calls, 1);
+});
+
 test('connect explains what to do when no camera is found', async () => {
   const camera = new FakeSonyBleCamera();
   camera.scan = async () => ({ adverts: 0 });
@@ -112,7 +138,7 @@ test('photo: exact press/release order, confirmed by the camera', async () => {
 });
 
 test('photo: no confirmation from the camera is an error, and buttons are still released', async () => {
-  const { camera, client } = await connected({ notifies: false });
+  const { camera, client } = await connected({ shutterNotifies: false });
   await assert.rejects(client.triggerShutter(), /didn't take the picture/);
   assert.deepEqual(camera.writes, PHOTO);
   assert.equal(camera.half || camera.full, false);
@@ -127,6 +153,55 @@ test('photo: a failed release is finished before the next command', async () => 
   await client.triggerShutter();
   assert.deepEqual(camera.writes, [...PHOTO.slice(0, 3), '0106', ...PHOTO]);
   assert.deepEqual(camera.violations, []);
+});
+
+test('autofocus: waits for focus to lock before the full press (the real a7CR failure)', async () => {
+  // Focus takes longer than the old half→full gap; a full press before lock is dropped.
+  const { camera, client } = await connected({ bulb: true, focusMode: 'af', focusDelayMs: 60 });
+  const { openedAt } = await client.openBulb();
+  assert.ok(openedAt);
+  assert.equal(camera.exposing, true);
+  assert.equal(camera.droppedPresses, 0, 'full press must not arrive before focus locks');
+  await client.closeBulb();
+  assert.equal(camera.exposing, false);
+  assert.deepEqual(camera.violations, []);
+});
+
+test('autofocus that never locks: no full press, clean error, safe to retry', async () => {
+  const { camera, client } = await connected({ bulb: true, focusMode: 'af-fail' });
+  await assert.rejects(client.openBulb(), (err) => /Autofocus couldn't lock/.test(err.message) && err.shutterClosed === true);
+  assert.deepEqual(camera.writes, ['0107', '0106'], 'half press and release only');
+  assert.equal(client.bulbUncertain, false, 'nothing was pressed fully, so nothing is unknown');
+  await client.closeBulb(); // engine follow-up: no-op
+  assert.deepEqual(camera.writes, ['0107', '0106']);
+});
+
+test('bulb close the camera never confirms: reported as unknown, never pressed again', async () => {
+  const { camera, client } = await connected({ bulb: true });
+  await client.openBulb();
+  camera.shutterNotifies = false; // the "exposure ended" report never comes
+  await assert.rejects(client.closeBulb(), (err) => /didn't confirm the exposure ended/.test(err.message) && err.retryable === false);
+  await assert.rejects(client.closeBulb(), (err) => err.retryable === false);
+  assert.equal(camera.writes.filter((w) => w === '0109').length, 2, 'open press + one close press, nothing more');
+  assert.equal(camera.half || camera.full, false);
+});
+
+test('photo with autofocus waits for lock too', async () => {
+  const { camera, client } = await connected({ focusMode: 'af', focusDelayMs: 60 });
+  await client.triggerShutter();
+  assert.equal(camera.pictures, 1);
+  assert.equal(camera.droppedPresses, 0);
+});
+
+test('engine + Bluetooth: autofocus failure stops cleanly and can restart without reconnecting', async () => {
+  const { client } = await connected({ bulb: true, focusMode: 'af-fail', latencyMs: 1 });
+  const engine = new IntervalometerEngine(client, { secondMs: 60, closeBulbRetryMs: 5 });
+  engine.start(bulbSettings(3, 3, { stopAfterEnabled: true, stopAfterCount: 3 }));
+  await new Promise((resolve) => engine.on('update', (s) => { if (s.runState === 'stopped') resolve(); }));
+  assert.match(engine.state.stopReason, /Autofocus couldn't lock/);
+  assert.doesNotMatch(engine.state.stopReason, /Could not close|didn't press the shutter again/);
+  assert.equal(engine.start(bulbSettings(3, 3)).ok, true);
+  await engine.stop();
 });
 
 test('bulb (toggle): click opens, click closes', async () => {
@@ -177,7 +252,7 @@ test('bulb (toggle): unknown outcome is reported, not guessed', async () => {
 
 test('bulb (toggle): unconfirmed open is reported and never followed by another press', async () => {
   // Camera ignores the press (e.g. autofocus can't lock): no shutter report.
-  const { camera, client } = await connected({ bulb: true, notifies: false });
+  const { camera, client } = await connected({ bulb: true, shutterNotifies: false });
   await assert.rejects(client.openBulb(), /didn't open the shutter[\s\S]*manual focus/);
   await assert.rejects(client.closeBulb(), (err) => err.retryable === false);
   assert.equal(camera.writes.filter((w) => w === '0109').length, 1, 'only the original press');
@@ -185,18 +260,45 @@ test('bulb (toggle): unconfirmed open is reported and never followed by another 
 });
 
 test('engine + Bluetooth: unconfirmed open stops the run without a second press', async () => {
-  const { camera, client } = await connected({ bulb: true, notifies: false, latencyMs: 1 });
+  const { camera, client } = await connected({ bulb: true, shutterNotifies: false, latencyMs: 1 });
   const engine = new IntervalometerEngine(client, { secondMs: 60, closeBulbRetryMs: 5 });
-  engine.start({
-    minutes: 0, seconds: 15, bulbModeEnabled: true, bulbDelaySeconds: 5,
-    stopAfterEnabled: true, stopAfterCount: 10, soundAlarmOnDisconnect: false,
-  });
+  engine.start(bulbSettings(5, 10, { stopAfterEnabled: true, stopAfterCount: 10 }));
   await new Promise((resolve) => engine.on('update', (s) => { if (s.runState === 'stopped') resolve(); }));
   assert.match(engine.state.stopReason, /didn't open the shutter/);
   assert.match(engine.state.stopReason, /didn't press the shutter again/);
   assert.doesNotMatch(engine.state.stopReason, /after 3 attempts/, 'unsafe close must not be retried');
   assert.equal(camera.writes.filter((w) => w === '0109').length, 1);
-  assert.equal(engine.start({ minutes: 0, seconds: 15, bulbModeEnabled: false }).ok, false, 'blocked until reconnect');
+  assert.equal(engine.start(bulbSettings(5, 10)).ok, false, 'blocked until reconnect');
+});
+
+test('bulb: camera not in BULB takes a normal photo — reported, no second press', async () => {
+  // bulb: false → the fake camera fires at its own shutter speed: open, then closed.
+  const { camera, client } = await connected({ bulb: false, latencyMs: 5 });
+  await assert.rejects(client.openBulb(), (err) => /normal photo/.test(err.message) && err.shutterClosed === true);
+  await client.closeBulb(); // what the engine does next: must be a no-op
+  assert.equal(camera.pictures, 1, 'exactly one photo, not two');
+  assert.deepEqual(camera.violations, []);
+});
+
+test('bulb: camera ends the exposure by itself (e.g. BULB Timer) — no second press', async () => {
+  const { camera, client } = await connected({ bulb: true, latencyMs: 2 });
+  await client.openBulb();
+  camera._setExposing(false); // camera closes on its own mid-exposure
+  await new Promise((r) => setTimeout(r, 20));
+  await assert.rejects(client.closeBulb(), (err) => /ended the exposure by itself/.test(err.message) && err.shutterClosed === true);
+  assert.equal(camera.exposing, false);
+  assert.equal(camera.writes.filter((w) => w === '0109').length, 1, 'no close press that would open a new exposure');
+});
+
+test('engine + Bluetooth: not in BULB stops with a clear message and can restart without reconnecting', async () => {
+  const { camera, client } = await connected({ bulb: false, latencyMs: 2 });
+  const engine = new IntervalometerEngine(client, { secondMs: 60, closeBulbRetryMs: 5 });
+  engine.start(bulbSettings(5, 3, { stopAfterEnabled: true, stopAfterCount: 10 }));
+  await new Promise((resolve) => engine.on('update', (s) => { if (s.runState === 'stopped') resolve(); }));
+  assert.match(engine.state.stopReason, /normal photo/);
+  assert.equal(camera.pictures, 1);
+  assert.equal(engine.start(bulbSettings(5, 3)).ok, true);
+  await engine.stop();
 });
 
 test('openBulb reports when the shutter opened; close lead reflects write latency', async () => {
@@ -215,10 +317,7 @@ test('engine + Bluetooth: exposure length is compensated for Bluetooth latency',
   camera._setExposing = (open) => { toggles.push(Date.now()); apply(open); };
 
   const engine = new IntervalometerEngine(client, { secondMs: 200, closeBulbRetryMs: 5 });
-  engine.start({
-    minutes: 0, seconds: 5, bulbModeEnabled: true, bulbDelaySeconds: 2, // 400 ms "exposure"
-    stopAfterEnabled: true, stopAfterCount: 1, soundAlarmOnDisconnect: false,
-  });
+  engine.start(bulbSettings(2, 3, { stopAfterEnabled: true, stopAfterCount: 1 })); // 400 ms "exposure"
   await new Promise((resolve) => engine.on('update', (s) => { if (s.runState === 'stopped') resolve(); }));
 
   assert.equal(toggles.length, 2);
@@ -250,10 +349,7 @@ test('commands never interleave, even when called concurrently', async () => {
 test('engine + Bluetooth camera: bulb timelapse opens and closes every exposure', async () => {
   const { camera, client } = await connected({ bulb: true, latencyMs: 1 });
   const engine = new IntervalometerEngine(client, { secondMs: 60, closeBulbRetryMs: 5 });
-  engine.start({
-    minutes: 0, seconds: 3, bulbModeEnabled: true, bulbDelaySeconds: 1,
-    stopAfterEnabled: true, stopAfterCount: 3, soundAlarmOnDisconnect: false,
-  });
+  engine.start(bulbSettings(1, 2, { stopAfterEnabled: true, stopAfterCount: 3 }));
   await new Promise((resolve) => engine.on('update', (s) => { if (s.runState === 'stopped') resolve(); }));
   await engine.stop();
 
@@ -266,10 +362,7 @@ test('engine + Bluetooth camera: bulb timelapse opens and closes every exposure'
 test('engine + Bluetooth camera: stop mid-exposure closes the shutter', async () => {
   const { camera, client } = await connected({ bulb: true, latencyMs: 1 });
   const engine = new IntervalometerEngine(client, { secondMs: 60, closeBulbRetryMs: 5 });
-  engine.start({
-    minutes: 0, seconds: 30, bulbModeEnabled: true, bulbDelaySeconds: 20,
-    stopAfterEnabled: false, stopAfterCount: 1, soundAlarmOnDisconnect: false,
-  });
+  engine.start(bulbSettings(20, 10));
   await new Promise((r) => setTimeout(r, 150));
   assert.equal(camera.exposing, true);
   await engine.stop();
