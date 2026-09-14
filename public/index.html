@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>BulbRemote</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,300;9..40,400;9..40,500&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="shell">
+    <header class="topbar">
+      <div class="status">
+        <span class="dot" id="statusDot"></span>
+        <span id="statusLabel">Camera</span>
+      </div>
+      <button class="chip" id="connectBtn">Disconnected</button>
+    </header>
+
+    <main class="content">
+      <section class="duration-row">
+        <div class="duration-field">
+          <label>Minutes</label>
+          <div class="stepper">
+            <button data-target="minutes" data-delta="-1">–</button>
+            <input type="number" id="minutes" value="0" min="0" max="59" />
+            <button data-target="minutes" data-delta="1">+</button>
+          </div>
+        </div>
+        <div class="duration-sep">:</div>
+        <div class="duration-field">
+          <label>Seconds</label>
+          <div class="stepper">
+            <button data-target="seconds" data-delta="-1">–</button>
+            <input type="number" id="seconds" value="10" min="0" max="59" />
+            <button data-target="seconds" data-delta="1">+</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="row">
+          <span class="row-label">BULB mode</span>
+          <input type="number" id="bulbDelay" class="inline-field" value="10" min="1" />
+          <span class="row-suffix">seconds delay</span>
+          <label class="toggle">
+            <input type="checkbox" id="bulbModeEnabled" />
+            <span class="toggle-track"></span>
+          </label>
+        </div>
+        <div class="divider"></div>
+        <div class="row">
+          <span class="row-label">Stop after</span>
+          <input type="number" id="stopAfterCount" class="inline-field" value="240" min="1" />
+          <span class="row-suffix">pictures</span>
+          <label class="toggle">
+            <input type="checkbox" id="stopAfterEnabled" checked />
+            <span class="toggle-track"></span>
+          </label>
+        </div>
+        <div class="divider"></div>
+        <div class="row">
+          <span class="row-label">Sound alarm if camera disconnects</span>
+          <label class="toggle">
+            <input type="checkbox" id="soundAlarmOnDisconnect" />
+            <span class="toggle-track"></span>
+          </label>
+        </div>
+      </section>
+
+      <p class="validation-message" id="validationMessage"></p>
+    </main>
+
+    <footer class="stats-bar">
+      <div class="stat">
+        <span class="stat-label">Shots</span>
+        <span class="stat-value" id="shotsValue">0</span>
+      </div>
+      <div class="stat">
+        <span class="stat-label">Timer</span>
+        <span class="stat-value" id="timerValue">0:00</span>
+      </div>
+    </footer>
+
+    <div class="shutter-row">
+      <button class="shutter" id="shutterBtn" aria-label="Start"></button>
+    </div>
+  </div>
+
+  <!-- Manual connect modal -->
+  <div class="modal-backdrop" id="connectModal">
+    <div class="modal">
+      <h2>Connect to Camera</h2>
+      <p>Auto-discovery didn't find anything, or you can skip straight to a known IP. Check your camera's Wi-Fi remote screen for its address.</p>
+      <input type="text" id="hostInput" placeholder="192.168.122.1" />
+      <div class="modal-actions">
+        <button class="ghost" id="modalCancel">Cancel</button>
+        <button class="primary" id="modalConnect">Connect</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
