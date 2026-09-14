@@ -8,6 +8,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 export class MockCameraClient {
   constructor({ latencyMs = 150 } = {}) {
     this.latencyMs = latencyMs;
+    this.displayName = 'Mock camera';
     this.connected = false;
   }
 

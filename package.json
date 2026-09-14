@@ -4,8 +4,16 @@
   "description": "Local browser-based intervalometer control for the Sony a7CR",
   "type": "module",
   "main": "server/index.js",
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
-    "start": "node server/index.js"
+    "start": "node server/index.js",
+    "start:sony": "node server/index.js --backend=sony",
+    "start:usb": "node server/index.js --backend=gphoto2",
+    "start:lan": "node server/index.js --lan",
+    "dev": "node --watch server/index.js",
+    "test": "node --test"
   },
   "dependencies": {
     "express": "^4.19.2",

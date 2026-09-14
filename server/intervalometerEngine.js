@@ -10,62 +10,133 @@ import { EventEmitter } from 'node:events';
  * — it only calls the shared interface (connect/openBulb/closeBulb/triggerShutter/
  * isReachable). That's the point: this file shouldn't need to change as the
  * backends mature.
+ *
+ * Safety rules this file guarantees, because it drives real hardware:
+ *   - Only one run loop is ever live. Each start() gets a run id; a loop from
+ *     an earlier run exits the moment it notices it's stale.
+ *   - Every way a run ends goes through _finish(), which stops the ticker.
+ *   - If openBulb() was sent, closeBulb() is attempted (with retries) no
+ *     matter how the exposure ends — stop, error, or disconnect.
+ *   - Shots are scheduled on absolute times (start + n × interval), so camera
+ *     latency doesn't accumulate as drift over a long timelapse.
  */
+
+export const LIMITS = {
+  maxMinutes: 59,
+  maxSeconds: 59,
+  maxBulbSeconds: 3599,
+  maxStopAfterCount: 100000,
+};
+
+const CLOSE_BULB_ATTEMPTS = 3;
+const CLOSE_BULB_RETRY_MS = 500;
+const TICK_MS = 200;
+
 export class IntervalometerEngine extends EventEmitter {
-  constructor(camera) {
+  /**
+   * @param camera  any backend implementing the shared interface
+   * @param opts.secondMs  real milliseconds per "second" of settings — only
+   *        tests change this, so a 1 s interval can run in 50 ms.
+   */
+  constructor(camera, { closeBulbRetryMs = CLOSE_BULB_RETRY_MS, secondMs = 1000 } = {}) {
     super();
     this.camera = camera;
+    this.closeBulbRetryMs = closeBulbRetryMs;
+    this.secondMs = secondMs;
     this.state = {
       runState: 'idle', // 'idle' | 'running' | 'stopped'
       stopReason: null,
       shotsTaken: 0,
       elapsed: 0,
+      startedAt: null,
+      nextShotAt: null, // epoch ms of the next scheduled shot, while running
+      exposing: false, // bulb currently open
+      settings: null, // the validated settings of the current/last run
     };
-    this._cancelled = false;
+    this._runId = 0;
     this._tickInterval = null;
-    this._startedAt = null;
+    this._wake = null; // resolves the current interruptible sleep
+    this._bulbOpen = false;
+    this._loopDone = Promise.resolve();
   }
 
-  _emitUpdate() {
+  get isRunning() {
+    return this.state.runState === 'running';
+  }
+
+  _set(patch) {
+    this.state = { ...this.state, ...patch };
     this.emit('update', { ...this.state });
   }
 
-  start(settings) {
-    const error = validateSettings(settings);
-    if (error) {
-      this.state = { ...this.state, runState: 'stopped', stopReason: `error: ${error}` };
-      this._emitUpdate();
-      return;
+  /**
+   * Starts a run. Returns { ok: true, settings } or { ok: false, error }
+   * instead of throwing, so the HTTP layer can report it directly.
+   */
+  start(rawSettings) {
+    if (this.isRunning) return { ok: false, error: 'A shoot is already running. Stop it first.' };
+    if (this._bulbOpen) {
+      return { ok: false, error: "The last exposure wasn't confirmed closed. Check the camera, then reconnect it to continue." };
     }
 
-    this._cancelled = false;
-    this.state = { runState: 'running', stopReason: null, shotsTaken: 0, elapsed: 0 };
-    this._startedAt = Date.now();
-    this._startTick();
-    this._emitUpdate();
+    const { settings, error } = validateSettings(rawSettings);
+    if (error) return { ok: false, error };
 
-    this._runLoop(settings).catch((err) => {
-      this.state = { ...this.state, runState: 'stopped', stopReason: `error: ${err.message}` };
-      this._emitUpdate();
+    const runId = ++this._runId;
+    const startedAt = Date.now();
+    this._set({
+      runState: 'running',
+      stopReason: null,
+      shotsTaken: 0,
+      elapsed: 0,
+      startedAt,
+      nextShotAt: startedAt,
+      exposing: false,
+      settings,
     });
+    this._startTick(startedAt);
+
+    this._loopDone = this._runLoop(runId, settings, startedAt).catch((err) => {
+      if (runId === this._runId) this._finish(`error: ${err.message}`);
+      // A stuck-open shutter must be reported even if the user already
+      // pressed stop (which made this loop stale).
+      else if (err.bulbStuck) this._set({ stopReason: `error: ${err.message}` });
+    });
+    return { ok: true, settings };
   }
 
-  stop(reason = 'userRequested') {
-    this._cancelled = true;
+  /** Stops the run. Resolves once any open bulb has been closed. */
+  async stop(reason = 'userRequested') {
+    if (this.isRunning) this._finish(reason);
+    await this._loopDone;
+  }
+
+  /**
+   * Best-effort "make the camera safe" for crashes and shutdown: ends the run
+   * and closes the bulb if it's open, without waiting on the loop.
+   */
+  async emergencyStop(reason = 'serverShutdown') {
+    if (this.isRunning) this._finish(reason);
+    if (this._bulbOpen) await this._closeBulbWithRetry().catch(() => {});
+  }
+
+  /** A fresh camera session means no exposure from the old one is pending. */
+  cameraReconnected() {
+    if (!this.isRunning) this._bulbOpen = false;
+  }
+
+  _finish(reason) {
+    this._runId++; // invalidates the live loop
     this._stopTick();
-    if (this.state.runState === 'running') {
-      this.state = { ...this.state, runState: 'stopped', stopReason: reason };
-      this._emitUpdate();
-    }
+    this._wake?.();
+    this._set({ runState: 'stopped', stopReason: reason, nextShotAt: null });
   }
 
-  _startTick() {
+  _startTick(startedAt) {
     this._stopTick();
     this._tickInterval = setInterval(() => {
-      if (!this._startedAt) return;
-      this.state = { ...this.state, elapsed: (Date.now() - this._startedAt) / 1000 };
-      this._emitUpdate();
-    }, 200);
+      this._set({ elapsed: (Date.now() - startedAt) / this.secondMs });
+    }, TICK_MS);
   }
 
   _stopTick() {
@@ -73,51 +144,142 @@ export class IntervalometerEngine extends EventEmitter {
     this._tickInterval = null;
   }
 
-  async _runLoop(settings) {
-    while (!this._cancelled) {
+  /** Sleep that stop() can cut short. Resolves true if it slept the full time. */
+  _sleep(ms) {
+    if (ms <= 0) return Promise.resolve(true);
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => { this._wake = null; resolve(true); }, ms);
+      this._wake = () => { clearTimeout(timer); this._wake = null; resolve(false); };
+    });
+  }
+
+  async _closeBulbWithRetry() {
+    let lastError;
+    for (let attempt = 1; attempt <= CLOSE_BULB_ATTEMPTS; attempt++) {
+      try {
+        await this.camera.closeBulb();
+        this._bulbOpen = false;
+        return;
+      } catch (err) {
+        lastError = err;
+        if (attempt < CLOSE_BULB_ATTEMPTS) await wait(this.closeBulbRetryMs);
+      }
+    }
+    throw new Error(`Could not close bulb after ${CLOSE_BULB_ATTEMPTS} attempts (${lastError.message}). Check the camera — the shutter may still be open.`);
+  }
+
+  async _takeShot(runId, settings) {
+    if (!settings.bulbModeEnabled) {
+      await this.camera.triggerShutter();
+      return;
+    }
+    this._bulbOpen = true; // set before the call: a timeout may still have opened it
+    let exposureError = null;
+    try {
+      await this.camera.openBulb();
+      if (runId === this._runId) this._set({ exposing: true });
+      await this._sleep(settings.bulbDelaySeconds * this.secondMs);
+    } catch (err) {
+      exposureError = err;
+    }
+
+    try {
+      await this._closeBulbWithRetry();
+    } catch (closeError) {
+      closeError.bulbStuck = true;
+      if (exposureError) closeError.message = `${exposureError.message} — and then: ${closeError.message}`;
+      throw closeError;
+    } finally {
+      if (this.state.exposing) this._set({ exposing: false });
+    }
+    if (exposureError) throw exposureError;
+  }
+
+  async _runLoop(runId, settings, startedAt) {
+    const intervalMs = (settings.minutes * 60 + settings.seconds) * this.secondMs;
+    const live = () => runId === this._runId;
+    let shotIndex = 0;
+
+    while (live()) {
       const reachable = await this.camera.isReachable();
+      if (!live()) return;
       if (!reachable) {
-        this.stop('cameraDisconnected');
+        this._finish('cameraDisconnected');
         return;
       }
 
-      if (settings.bulbModeEnabled) {
-        await this.camera.openBulb();
-        await sleep(settings.bulbDelaySeconds * 1000);
-        await this.camera.closeBulb();
-      } else {
-        await this.camera.triggerShutter();
-      }
-
-      if (this._cancelled) return;
+      await this._takeShot(runId, settings);
+      if (!live()) return;
 
       const shotsTaken = this.state.shotsTaken + 1;
-      this.state = { ...this.state, shotsTaken };
-      this._emitUpdate();
+      this._set({ shotsTaken });
 
       if (settings.stopAfterEnabled && shotsTaken >= settings.stopAfterCount) {
-        this.stop('reachedShotLimit');
+        this._finish('reachedShotLimit');
         return;
       }
 
-      const intervalSeconds = settings.minutes * 60 + settings.seconds;
-      const exposureSeconds = settings.bulbModeEnabled ? settings.bulbDelaySeconds : 0;
-      const remaining = Math.max(0, intervalSeconds - exposureSeconds);
-      if (remaining > 0) await sleep(remaining * 1000);
+      // Next slot on the absolute grid. If a shot overran one or more slots,
+      // skip to the next future slot rather than firing a catch-up burst.
+      const now = Date.now();
+      shotIndex = Math.max(shotIndex + 1, Math.ceil((now - startedAt) / intervalMs));
+      const nextShotAt = startedAt + shotIndex * intervalMs;
+      this._set({ nextShotAt });
+      await this._sleep(nextShotAt - Date.now());
     }
   }
 }
 
-function validateSettings(settings) {
-  if (settings.minutes === 0 && settings.seconds === 0) return 'Interval must be greater than 0 seconds.';
-  if (settings.bulbModeEnabled && settings.bulbDelaySeconds <= 0) return 'Bulb delay must be greater than 0 seconds.';
-  if (settings.bulbModeEnabled && settings.bulbDelaySeconds >= settings.minutes * 60 + settings.seconds) {
-    return 'Bulb delay must be shorter than the interval.';
+/**
+ * Checks and normalizes settings from an untrusted source (the HTTP body).
+ * Returns { settings } or { error }. Never lets a missing, negative, NaN or
+ * non-integer value through — those used to produce a zero-length interval,
+ * i.e. firing the shutter as fast as the camera allows.
+ */
+export function validateSettings(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { error: 'Settings are missing.' };
+
+  const int = (key, label, min, max) => {
+    const value = raw[key];
+    if (typeof value !== 'number' || !Number.isInteger(value)) return { error: `${label} must be a whole number.` };
+    if (value < min || value > max) return { error: `${label} must be between ${min} and ${max}.` };
+    return { value };
+  };
+  const bool = (key) => raw[key] === true;
+
+  const minutes = int('minutes', 'Minutes', 0, LIMITS.maxMinutes);
+  if (minutes.error) return minutes;
+  const seconds = int('seconds', 'Seconds', 0, LIMITS.maxSeconds);
+  if (seconds.error) return seconds;
+  const intervalSeconds = minutes.value * 60 + seconds.value;
+  if (intervalSeconds <= 0) return { error: 'Interval must be greater than 0 seconds.' };
+
+  const settings = {
+    minutes: minutes.value,
+    seconds: seconds.value,
+    bulbModeEnabled: bool('bulbModeEnabled'),
+    bulbDelaySeconds: 0,
+    stopAfterEnabled: bool('stopAfterEnabled'),
+    stopAfterCount: 0,
+    soundAlarmOnDisconnect: bool('soundAlarmOnDisconnect'),
+  };
+
+  if (settings.bulbModeEnabled) {
+    const bulb = int('bulbDelaySeconds', 'Bulb delay', 1, LIMITS.maxBulbSeconds);
+    if (bulb.error) return bulb;
+    if (bulb.value >= intervalSeconds) return { error: 'Bulb delay must be shorter than the interval.' };
+    settings.bulbDelaySeconds = bulb.value;
   }
-  if (settings.stopAfterEnabled && settings.stopAfterCount <= 0) return 'Stop-after count must be greater than 0.';
-  return null;
+
+  if (settings.stopAfterEnabled) {
+    const count = int('stopAfterCount', 'Stop-after count', 1, LIMITS.maxStopAfterCount);
+    if (count.error) return count;
+    settings.stopAfterCount = count.value;
+  }
+
+  return { settings };
 }
 
-function sleep(ms) {
+function wait(ms) {
   return new Promise((r) => setTimeout(r, ms));
 }

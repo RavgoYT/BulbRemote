@@ -24,6 +24,50 @@ const modalConnect = el('modalConnect');
 let isRunning = false;
 let isConnected = false;
 
+// --- Access token ---
+// Opened on the server's own computer, the server writes the token into the
+// page. Opened from a phone (--lan), it arrives once as ?token=... in the
+// link; remember it and tidy the address bar.
+const TOKEN_KEY = 'bulbremote:token';
+const accessToken = (() => {
+  const fromPage = document.querySelector('meta[name="bulbremote-token"]')?.content;
+  if (fromPage) return fromPage;
+  const params = new URLSearchParams(location.search);
+  const fromLink = params.get('token');
+  if (fromLink) {
+    try { localStorage.setItem(TOKEN_KEY, fromLink); } catch { /* private mode */ }
+    params.delete('token');
+    const query = params.toString();
+    history.replaceState(null, '', location.pathname + (query ? `?${query}` : '') + location.hash);
+    return fromLink;
+  }
+  try { return localStorage.getItem(TOKEN_KEY) || ''; } catch { return ''; }
+})();
+
+function showMessage(text) {
+  validationMessage.textContent = text || '';
+}
+
+/** fetch wrapper: adds the token, parses JSON, throws with the server's message. */
+async function api(path, { method = 'GET', body } = {}) {
+  let res;
+  try {
+    res = await fetch(path, {
+      method,
+      headers: {
+        'X-BulbRemote-Token': accessToken,
+        ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+      },
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+    });
+  } catch {
+    throw new Error('Cannot reach the BulbRemote server. Is it still running?');
+  }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw Object.assign(new Error(data.error || data.message || `Request failed (${res.status})`), { data });
+  return data;
+}
+
 // --- Stepper buttons for minutes/seconds ---
 document.querySelectorAll('.stepper button').forEach((btn) => {
   btn.addEventListener('click', () => {
@@ -49,27 +93,27 @@ function currentSettings() {
 
 // --- Start/stop ---
 shutterBtn.addEventListener('click', async () => {
-  if (isRunning) {
-    await fetch('/api/stop', { method: 'POST' });
-    return;
+  showMessage('');
+  shutterBtn.disabled = true;
+  try {
+    if (isRunning) await api('/api/stop', { method: 'POST' });
+    else await api('/api/start', { method: 'POST', body: currentSettings() });
+  } catch (err) {
+    showMessage(err.message);
+  } finally {
+    shutterBtn.disabled = false;
   }
-  validationMessage.textContent = '';
-  const res = await fetch('/api/start', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(currentSettings()),
-  });
-  await res.json();
 });
 
 // --- Connect flow ---
 connectBtn.addEventListener('click', async () => {
   if (isConnected) return; // already connected, nothing to do from this button
   connectModal.classList.add('open');
-  const res = await fetch('/api/discover');
-  const { found } = await res.json();
-  if (found.length > 0) {
-    hostInput.value = found[0].host;
+  try {
+    const { found } = await api('/api/discover');
+    if (found.length > 0) hostInput.value = found[0].host;
+  } catch {
+    // discovery is optional — manual entry still works
   }
 });
 
@@ -78,16 +122,27 @@ modalCancel.addEventListener('click', () => connectModal.classList.remove('open'
 modalConnect.addEventListener('click', async () => {
   const host = hostInput.value.trim();
   connectModal.classList.remove('open');
-  await fetch('/api/connect', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ host }),
-  });
+  showMessage('');
+  try {
+    await api('/api/connect', { method: 'POST', body: { host } });
+  } catch (err) {
+    showMessage(err.message);
+  }
 });
 
 // --- WebSocket: live state ---
 function connectWebSocket() {
-  const ws = new WebSocket(`ws://${location.host}/ws`);
+  const scheme = location.protocol === 'https:' ? 'wss' : 'ws';
+  const ws = new WebSocket(`${scheme}://${location.host}/ws?token=${encodeURIComponent(accessToken)}`);
+  let opened = false;
+
+  ws.onopen = () => {
+    opened = true;
+    if (validationMessage.dataset.kind === 'offline') {
+      showMessage('');
+      delete validationMessage.dataset.kind;
+    }
+  };
 
   ws.onmessage = (event) => {
     const { type, payload } = JSON.parse(event.data);
@@ -95,8 +150,17 @@ function connectWebSocket() {
     if (type === 'sessionState') applySessionState(payload);
   };
 
-  ws.onclose = () => {
-    // Local dev server — just retry, no need for backoff complexity here.
+  ws.onclose = async () => {
+    if (!opened) {
+      // Refused before opening: the server is down, or the token is wrong.
+      // Ask the API which, so the message is useful.
+      try {
+        await api('/api/state');
+      } catch (err) {
+        showMessage(err.message);
+        validationMessage.dataset.kind = 'offline';
+      }
+    }
     setTimeout(connectWebSocket, 1000);
   };
 }
@@ -110,17 +174,29 @@ function applyConnectionStatus(status) {
     status.state === 'connecting' ? 'Connecting…' :
     status.state === 'failed' ? 'Failed — retry' :
     'Disconnected';
+  if (status.state === 'failed' && status.message) showMessage(`Connection failed: ${status.message}`);
+  else if (status.state === 'disconnected' && status.message) showMessage(status.message);
 }
 
+const STOP_MESSAGES = {
+  cameraDisconnected: 'Stopped: the camera disconnected.',
+  userDisconnected: 'Stopped: camera disconnected from BulbRemote.',
+  serverShutdown: 'Stopped: the BulbRemote server shut down.',
+};
+
+let lastStopReason = null;
 function applySessionState(state) {
   isRunning = state.runState === 'running';
   shutterBtn.classList.toggle('running', isRunning);
+  shutterBtn.setAttribute('aria-label', isRunning ? 'Stop' : 'Start');
   shotsValue.textContent = state.shotsTaken;
   timerValue.textContent = formatElapsed(state.elapsed);
 
-  if (state.runState === 'stopped' && state.stopReason?.startsWith('error:')) {
-    validationMessage.textContent = state.stopReason.replace('error: ', '');
+  if (state.runState === 'stopped' && state.stopReason !== lastStopReason) {
+    if (state.stopReason?.startsWith('error:')) showMessage(state.stopReason.replace(/^error: /, ''));
+    else if (STOP_MESSAGES[state.stopReason]) showMessage(STOP_MESSAGES[state.stopReason]);
   }
+  lastStopReason = state.stopReason;
 
   const controlsDisabled = isRunning;
   [minutesInput, secondsInput, bulbModeEnabled, bulbDelay, stopAfterEnabled, stopAfterCount, soundAlarmOnDisconnect]

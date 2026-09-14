@@ -1,92 +1,115 @@
-import express from 'express';
-import { WebSocketServer } from 'ws';
-import { createServer } from 'node:http';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { loadConfig } from './config.js';
 import { MockCameraClient } from './mockCameraClient.js';
 import { SonyCameraClient } from './sonyCameraClient.js';
 import { Gphoto2Client } from './gphoto2Client.js';
-import { discoverCameras } from './cameraDiscovery.js';
 import { IntervalometerEngine } from './intervalometerEngine.js';
+import { KeepAwake } from './keepAwake.js';
+import { createBulbRemoteServer } from './app.js';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const PORT = process.env.PORT || 8787;
+const rootDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 
-// 🔀 Swap the active backend here. Starts on the mock so `npm start` gives
-// you a fully working demo with zero hardware.
-//   const camera = new SonyCameraClient();   // Wi-Fi PTP-IP
-//   const camera = new Gphoto2Client();      // USB via gphoto2
-const camera = new MockCameraClient();
+let config;
+try {
+  config = loadConfig(rootDir);
+} catch (err) {
+  console.error(`BulbRemote: ${err.message}`);
+  console.error('Usage: npm start -- [--backend=mock|sony|gphoto2] [--port=8787] [--lan] [--token=...]');
+  process.exit(1);
+}
+
+// Starts on the mock so `npm start` gives you a fully working demo with zero
+// hardware. `npm run start:sony` / `npm run start:usb` pick the others.
+const camera = {
+  mock: () => new MockCameraClient(),
+  sony: () => new SonyCameraClient(),
+  gphoto2: () => new Gphoto2Client(),
+}[config.backend]();
 
 const engine = new IntervalometerEngine(camera);
+const keepAwake = new KeepAwake();
+const { server } = createBulbRemoteServer({
+  camera,
+  engine,
+  config,
+  keepAwake,
+  publicDir: path.join(rootDir, 'public'),
+});
 
-const app = express();
-app.use(express.json());
-app.use(express.static(path.join(__dirname, '..', 'public')));
+// ── Crash and shutdown safety ───────────────────────────────────────────────
+// Whatever happens to this process, try to leave the camera with its shutter
+// closed.
 
-let connectionStatus = { state: 'disconnected' };
+async function makeCameraSafe(reason) {
+  const timeout = new Promise((r) => setTimeout(r, 4000));
+  await Promise.race([engine.emergencyStop(reason), timeout]);
+  keepAwake.stop();
+}
 
-app.post('/api/connect', async (req, res) => {
-  const { host } = req.body;
-  connectionStatus = { state: 'connecting' };
-  broadcastStatus();
+let shuttingDown = false;
+async function shutdown(signal) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  console.log(`\nBulbRemote: ${signal} received — closing the shutter and disconnecting…`);
+  await makeCameraSafe('serverShutdown');
+  await Promise.race([camera.disconnect().catch(() => {}), new Promise((r) => setTimeout(r, 2000))]);
+  server.close();
+  process.exit(0);
+}
+
+// SIGINT = Ctrl+C everywhere. SIGBREAK = Ctrl+Break on Windows. SIGHUP =
+// the console window being closed on Windows (Node gets ~10 s to clean up).
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGBREAK', 'SIGHUP']) {
   try {
-    await camera.connect({ host });
-    connectionStatus = { state: 'connected', host: host || null, model: 'Sony Camera' };
-  } catch (err) {
-    connectionStatus = { state: 'failed', message: err.message };
-  }
-  broadcastStatus();
-  res.json(connectionStatus);
-});
-
-app.post('/api/disconnect', async (_req, res) => {
-  await camera.disconnect();
-  connectionStatus = { state: 'disconnected' };
-  broadcastStatus();
-  res.json(connectionStatus);
-});
-
-app.get('/api/discover', async (_req, res) => {
-  const found = await discoverCameras();
-  res.json({ found });
-});
-
-app.post('/api/start', (req, res) => {
-  engine.start(req.body);
-  res.json({ ok: true });
-});
-
-app.post('/api/stop', (_req, res) => {
-  engine.stop('userRequested');
-  res.json({ ok: true });
-});
-
-const server = createServer(app);
-const wss = new WebSocketServer({ server, path: '/ws' });
-
-function broadcast(message) {
-  const data = JSON.stringify(message);
-  for (const client of wss.clients) {
-    if (client.readyState === 1) client.send(data);
+    process.on(signal, () => shutdown(signal));
+  } catch {
+    // signal not supported on this platform
   }
 }
 
-function broadcastStatus() {
-  broadcast({ type: 'connectionStatus', payload: connectionStatus });
-}
-
-engine.on('update', (state) => {
-  broadcast({ type: 'sessionState', payload: state });
+process.on('uncaughtException', async (err) => {
+  console.error('BulbRemote: unexpected error — making the camera safe before exiting.', err);
+  await makeCameraSafe('error: server crashed');
+  process.exit(1);
 });
 
-wss.on('connection', (ws) => {
-  // Send current state immediately so a newly-opened tab isn't blank.
-  ws.send(JSON.stringify({ type: 'connectionStatus', payload: connectionStatus }));
-  ws.send(JSON.stringify({ type: 'sessionState', payload: engine.state }));
+process.on('unhandledRejection', (reason) => {
+  // A bug, but not necessarily fatal: stop any shoot so the camera isn't left
+  // in an unknown state, and keep serving the UI so you can see what happened.
+  console.error('BulbRemote: unhandled promise rejection — stopping the shoot.', reason);
+  makeCameraSafe('error: internal server error');
 });
 
-server.listen(PORT, () => {
-  console.log(`BulbRemote running at http://localhost:${PORT}`);
+// ── Start ───────────────────────────────────────────────────────────────────
+
+server.on('error', (err) => {
+  if (err.code === 'EADDRINUSE') {
+    console.error(`BulbRemote: port ${config.port} is already in use. Is BulbRemote already running? Or pick another: npm start -- --port=8788`);
+  } else if (err.code === 'EACCES') {
+    console.error(`BulbRemote: not allowed to listen on port ${config.port}. Try a port above 1024: npm start -- --port=8788`);
+  } else {
+    console.error('BulbRemote: server error', err);
+  }
+  process.exit(1);
+});
+
+server.listen(config.port, config.host, () => {
+  console.log(`BulbRemote running — backend: ${config.backend} (${camera.displayName})`);
+  console.log(`  On this computer:  http://localhost:${config.port}`);
+  if (config.lan) {
+    const addresses = Object.values(os.networkInterfaces()).flat()
+      .filter((i) => i && i.family === 'IPv4' && !i.internal)
+      .map((i) => i.address);
+    console.log('  On your phone (same Wi-Fi) — open one of these links:');
+    for (const address of addresses) console.log(`    http://${address}:${config.port}/?token=${config.token}`);
+    console.log('  Anyone with that link can control the camera. Delete .bulbremote-token to change it.');
+    if (process.platform === 'win32') {
+      console.log('  Windows may ask to allow Node.js through the firewall — allow it on Private networks.');
+    }
+  } else {
+    console.log('  Local only. To use it from your phone: npm run start:lan');
+  }
 });

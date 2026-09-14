@@ -20,6 +20,7 @@ export class SonyCameraClient {
     this.transactionID = 0;
     this.clientGUID = crypto.randomUUID();
     this.friendlyName = 'BulbRemote';
+    this.displayName = 'Sony camera (Wi-Fi)';
   }
 
   _nextTransactionID() {
