@@ -332,19 +332,27 @@ test('openBulb reports when the shutter opened; close lead reflects write latenc
 });
 
 test('engine + Bluetooth: exposure length is compensated for Bluetooth latency', async () => {
-  const { camera, client } = await connected({ bulb: true, latencyMs: 40 });
+  // Slow writes (120 ms each) make the uncompensated error big — the closing
+  // press alone is two writes, so ~240 ms plus the open confirmation — while
+  // a 1 s exposure keeps ordinary timer jitter on a busy machine (parallel
+  // test files) well inside the margin.
+  const { camera, client } = await connected(
+    { bulb: true, latencyMs: 120 },
+    // Real-camera-like confirmation windows: a report takes write + notify ≈ 240 ms here.
+    { timing: { scanMs: 10, interCommandMs: 0, focusWaitMs: 2000, shutterConfirmMs: 2000 } },
+  );
   const toggles = [];
   const apply = camera._setExposing.bind(camera);
   camera._setExposing = (open) => { toggles.push(Date.now()); apply(open); };
 
-  const engine = new IntervalometerEngine(client, { secondMs: 200, closeBulbRetryMs: 5 });
-  engine.start(bulbSettings(2, 3, { stopAfterEnabled: true, stopAfterCount: 1 })); // 400 ms "exposure"
+  const engine = new IntervalometerEngine(client, { secondMs: 500, closeBulbRetryMs: 5 });
+  engine.start(bulbSettings(2, 3, { stopAfterEnabled: true, stopAfterCount: 1 })); // 1000 ms "exposure"
   await new Promise((resolve) => engine.on('update', (s) => { if (s.runState === 'stopped') resolve(); }));
 
   assert.equal(toggles.length, 2);
   const exposure = toggles[1] - toggles[0];
-  // Uncompensated this would be ~400 + two writes + notification wait ≈ 500+ ms.
-  assert.ok(Math.abs(exposure - 400) < 70, `exposure was ${exposure} ms, wanted ~400`);
+  // Uncompensated this would be ≈ 1250+ ms.
+  assert.ok(Math.abs(exposure - 1000) < 120, `exposure was ${exposure} ms, wanted ~1000`);
 });
 
 test('bulb (hold): press to open, release to close', async () => {
