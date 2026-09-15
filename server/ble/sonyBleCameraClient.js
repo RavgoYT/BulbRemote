@@ -35,10 +35,11 @@ const DEFAULT_TIMING = {
 };
 
 function focusNotLockedError(ms) {
-  return closedByCameraError(
+  // skippable: nothing was exposed, so an intervalometer may move on to the next frame.
+  return Object.assign(closedByCameraError(
     `Autofocus couldn't lock within ${ms / 1000} s, so BulbRemote didn't press the shutter (nothing was exposed). `
     + 'For night shots and timelapses switch to manual focus (MF), or give the camera something to focus on.',
-  );
+  ), { skippable: true, code: 'FOCUS_NOT_LOCKED' });
 }
 
 /**

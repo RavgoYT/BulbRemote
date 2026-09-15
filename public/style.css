@@ -19,10 +19,59 @@
   --danger-dim: rgba(229, 72, 77, 0.12);
   --danger-border: rgba(229, 72, 77, 0.35);
 
+  --grid-line: rgba(255, 255, 255, 0.03);
+  --shadow: rgba(0, 0, 0, 0.8);
+
   --tap: 44px; /* minimum touch target (Apple HIG) */
   --disabled-opacity: 0.4;
+  --radius-control: 8px; /* steppers, buttons, chips, inputs */
 
   color-scheme: dark; /* native controls (number spinners, scrollbars) render dark */
+}
+
+/* Light theme: when chosen in Settings, or when the system is light and no
+   theme is forced. Dark stays the default — it's what you want at night. */
+:root[data-theme='light'] {
+  --bg: #f3f3f1;
+  --surface: #ffffff;
+  --surface-2: #f2f2f0;
+  --surface-3: #e8e8e5;
+  --border: rgba(0, 0, 0, 0.08);
+  --border-hover: rgba(0, 0, 0, 0.16);
+  --text: rgba(0, 0, 0, 0.82);
+  --text-2: rgba(0, 0, 0, 0.55);
+  --text-3: rgba(0, 0, 0, 0.3);
+  --accent: #5652d8;
+  --accent-dim: rgba(86, 82, 216, 0.1);
+  --accent-border: rgba(86, 82, 216, 0.32);
+  --danger: #d93a40;
+  --danger-dim: rgba(217, 58, 64, 0.1);
+  --danger-border: rgba(217, 58, 64, 0.35);
+  --grid-line: rgba(0, 0, 0, 0.04);
+  --shadow: rgba(0, 0, 0, 0.18);
+  color-scheme: light;
+}
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme]) {
+    --bg: #f3f3f1;
+    --surface: #ffffff;
+    --surface-2: #f2f2f0;
+    --surface-3: #e8e8e5;
+    --border: rgba(0, 0, 0, 0.08);
+    --border-hover: rgba(0, 0, 0, 0.16);
+    --text: rgba(0, 0, 0, 0.82);
+    --text-2: rgba(0, 0, 0, 0.55);
+    --text-3: rgba(0, 0, 0, 0.3);
+    --accent: #5652d8;
+    --accent-dim: rgba(86, 82, 216, 0.1);
+    --accent-border: rgba(86, 82, 216, 0.32);
+    --danger: #d93a40;
+    --danger-dim: rgba(217, 58, 64, 0.1);
+    --danger-border: rgba(217, 58, 64, 0.35);
+    --grid-line: rgba(0, 0, 0, 0.04);
+    --shadow: rgba(0, 0, 0, 0.18);
+    color-scheme: light;
+  }
 }
 
 * { box-sizing: border-box; }
@@ -38,13 +87,13 @@ body {
   display: flex;
   justify-content: center;
   background-image:
-    linear-gradient(rgba(255, 255, 255, 0.03) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(255, 255, 255, 0.03) 1px, transparent 1px);
+    linear-gradient(var(--grid-line) 1px, transparent 1px),
+    linear-gradient(90deg, var(--grid-line) 1px, transparent 1px);
   background-size: 48px 48px;
   -webkit-tap-highlight-color: transparent;
 }
 
-button, input { font: inherit; }
+button, input, select { font: inherit; }
 
 [hidden] { display: none !important; }
 
@@ -108,30 +157,59 @@ input::placeholder { color: var(--text-3); opacity: 1; }
 .dot.connected { background: #22c55e; }
 .dot.failed { background: var(--danger); }
 
+.topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.brand-logo {
+  width: 26px;
+  height: 26px;
+  flex-shrink: 0;
+  display: block;
+}
+
+/* Header controls: 32px visible, same corner radius as every other control.
+   A transparent ::after extends the tap area to 44px without changing the
+   look (pseudo-elements take clicks for their element). */
+.chip,
+.icon-btn {
+  position: relative;
+  height: 32px;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text-2);
+  cursor: pointer;
+  transition: border-color 0.12s, color 0.12s, background 0.12s;
+}
+.chip::after,
+.icon-btn::after {
+  content: '';
+  position: absolute;
+  inset: -7px -3px;
+}
+.chip:hover,
+.icon-btn:hover { color: var(--text); border-color: var(--border-hover); }
+
 .chip {
   font-family: 'Space Mono', monospace;
   font-size: 10px;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  /* The visible pill stays 30px tall; transparent 7px borders above and
-     below make the tap area 44px. The outline is an inset shadow so it
-     hugs the pill, not the invisible borders. */
-  min-height: var(--tap);
-  padding: 0 14px;
-  border: 7px solid transparent;
-  border-left-width: 0;
-  border-right-width: 0;
-  border-radius: 999px;
-  background: var(--surface-2);
-  background-clip: padding-box;
-  box-shadow: inset 0 0 0 1px var(--border);
-  color: var(--text-2);
-  cursor: pointer;
-  transition: box-shadow 0.12s, color 0.12s;
+  padding: 0 12px;
 }
-.chip:hover { color: var(--text); box-shadow: inset 0 0 0 1px var(--border-hover); }
-.chip.connected { color: #22c55e; box-shadow: inset 0 0 0 1px rgba(34, 197, 94, 0.3); }
+.chip.connected { color: #22a55a; border-color: rgba(34, 165, 90, 0.35); }
 .chip:disabled { opacity: var(--disabled-opacity); cursor: not-allowed; }
+
+.icon-btn {
+  width: 32px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+}
+.icon-btn svg { width: 17px; height: 17px; }
 
 .content {
   padding: 24px 18px;
@@ -249,6 +327,98 @@ input::placeholder { color: var(--text-3); opacity: 1; }
 }
 
 .duration-row.inactive { opacity: var(--disabled-opacity); }
+
+/* Star-trail limit under the exposure timer */
+.exposure-hint {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  font-size: 12px;
+  color: var(--text-2);
+  margin: -14px 0 0;
+  min-height: 18px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.exposure-hint strong { color: var(--text); font-weight: 500; }
+.exposure-hint .warn { color: #d99a1e; }
+
+.link-btn {
+  font-size: 12px;
+  color: var(--accent);
+  background: none;
+  border: none;
+  padding: 4px 2px;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.link-btn:disabled { color: var(--text-3); cursor: default; text-decoration: none; }
+
+/* Settings panel */
+.modal.settings {
+  width: min(420px, 100%);
+  max-height: calc(100dvh - 40px);
+  overflow-y: auto;
+}
+.settings-section { padding: 14px 0; border-top: 1px solid var(--border); }
+.settings-section:first-of-type { border-top: none; padding-top: 4px; }
+.settings-section h3 {
+  font-family: 'Space Mono', monospace;
+  font-size: 9px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--text-2);
+  font-weight: 400;
+  margin: 0 0 10px;
+}
+.settings-section p.hint { margin: 8px 0 0; }
+
+.segmented {
+  display: flex;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  padding: 3px;
+  gap: 3px;
+}
+.segmented label { flex: 1; position: relative; }
+.segmented input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
+.segmented span {
+  display: block;
+  text-align: center;
+  font-size: 12px;
+  padding: 8px 6px;
+  border-radius: 6px;
+  color: var(--text-2);
+  transition: background 0.12s, color 0.12s;
+}
+.segmented input:checked + span { background: var(--surface); color: var(--text); box-shadow: 0 1px 2px var(--shadow); }
+.segmented input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+.field-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.field { display: flex; flex-direction: column; gap: 5px; }
+.field.full { grid-column: 1 / -1; }
+.field > span { font-size: 12px; color: var(--text-2); }
+.field input,
+.field select {
+  height: 40px;
+  background: var(--surface-2);
+  border: 1px solid var(--border-hover);
+  border-radius: var(--radius-control);
+  color: var(--text);
+  padding: 0 10px;
+  font-size: 14px;
+  min-width: 0;
+}
+.field input { font-family: 'Space Mono', monospace; }
+.field input:disabled, .field select:disabled { opacity: var(--disabled-opacity); }
 
 .row-suffix {
   font-size: 12px;
@@ -418,7 +588,7 @@ input::placeholder { color: var(--text-3); opacity: 1; }
   border: 1px solid var(--border);
   border-radius: 18px;
   padding: 20px;
-  box-shadow: 0 40px 120px rgba(0, 0, 0, 0.8);
+  box-shadow: 0 40px 120px var(--shadow);
 }
 
 .modal h2 {

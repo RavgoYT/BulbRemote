@@ -5,6 +5,14 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="theme-color" content="#0e0e0e" />
   <title>BulbRemote</title>
+  <link rel="icon" type="image/svg+xml" href="logo.svg" />
+  <script>
+    // Apply the saved theme before first paint (no dark→light flash).
+    try {
+      var theme = (JSON.parse(localStorage.getItem('bulbremote:prefs')) || {}).theme;
+      if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme;
+    } catch (e) { /* no saved prefs */ }
+  </script>
   <!-- Served locally so the UI looks right with no internet (camera Wi-Fi). -->
   <link rel="stylesheet" href="vendor/dm-sans/latin-300.css" />
   <link rel="stylesheet" href="vendor/dm-sans/latin-400.css" />
@@ -17,10 +25,19 @@
   <div class="shell">
     <header class="topbar">
       <div class="status">
+        <img class="brand-logo" src="logo.svg" alt="BulbRemote" />
         <span class="dot" id="statusDot" aria-hidden="true"></span>
         <span id="statusLabel">Camera</span>
       </div>
-      <button class="chip" id="connectBtn" type="button">Connect</button>
+      <div class="topbar-actions">
+        <button class="icon-btn" id="settingsBtn" type="button" aria-label="Settings">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="3" />
+            <path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1.03 1.56V21a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-1.11-1.56 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.7 1.7 0 0 0 .34-1.87 1.7 1.7 0 0 0-1.56-1.03H3a2 2 0 1 1 0-4h.09a1.7 1.7 0 0 0 1.56-1.11 1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.7 1.7 0 0 0 1.87.34H9a1.7 1.7 0 0 0 1.03-1.56V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1.03 1.56 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.87V9a1.7 1.7 0 0 0 1.56 1.03H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.56 1.03z" />
+          </svg>
+        </button>
+        <button class="chip" id="connectBtn" type="button">Connect</button>
+      </div>
     </header>
 
     <main class="content">
@@ -44,6 +61,7 @@
           </div>
         </div>
       </section>
+      <p class="exposure-hint" id="exposureHint" aria-live="polite"></p>
 
       <section class="card">
         <div class="row">
@@ -123,6 +141,82 @@
     </div>
   </div>
 
-  <script src="app.js"></script>
+
+  <!-- Settings -->
+  <div class="modal-backdrop" id="settingsModal">
+    <div class="modal settings" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+      <h2 id="settingsTitle">Settings</h2>
+
+      <section class="settings-section">
+        <h3>Appearance</h3>
+        <div class="segmented" role="radiogroup" aria-label="Theme">
+          <label><input type="radio" name="theme" value="system" /><span>System</span></label>
+          <label><input type="radio" name="theme" value="dark" /><span>Dark</span></label>
+          <label><input type="radio" name="theme" value="light" /><span>Light</span></label>
+        </div>
+      </section>
+
+      <section class="settings-section">
+        <h3>If autofocus can't lock</h3>
+        <div class="segmented" role="radiogroup" aria-label="If autofocus can't lock">
+          <label><input type="radio" name="onFocusFail" value="stop" /><span>Stop the shoot</span></label>
+          <label><input type="radio" name="onFocusFail" value="skip" /><span>Skip that frame</span></label>
+        </div>
+        <p class="hint">Skipping keeps the timelapse going; after 5 skipped frames in a row it stops anyway. Nothing is exposed for a skipped frame.</p>
+      </section>
+
+      <section class="settings-section">
+        <h3>Equipment</h3>
+        <div class="field-grid">
+          <label class="field full">
+            <span>Sensor</span>
+            <select id="sensorSelect"></select>
+          </label>
+          <label class="field">
+            <span>Focal length (mm)</span>
+            <input type="number" id="focalInput" min="1" max="2000" step="1" inputmode="decimal" placeholder="e.g. 20" />
+          </label>
+          <label class="field">
+            <span>Aperture (f/)</span>
+            <input type="number" id="apertureInput" min="0.7" max="64" step="0.1" inputmode="decimal" placeholder="e.g. 1.8" />
+          </label>
+        </div>
+        <p class="hint" id="equipmentHint">The sensor comes from the connected camera. Focal length and aperture can't be read over Bluetooth, so enter them here.</p>
+      </section>
+
+      <section class="settings-section">
+        <h3>Exposure for sharp stars</h3>
+        <label class="field full">
+          <span>BULB exposure</span>
+          <select id="exposureRuleSelect">
+            <option value="manual">Manual — show the limit as a guide</option>
+            <option value="npf-complete">Auto — NPF rule (complete)</option>
+            <option value="npf-simple">Auto — NPF rule (simplified)</option>
+            <option value="rule500">Auto — 500 rule</option>
+          </select>
+        </label>
+        <div class="field-grid" style="margin-top: 10px">
+          <label class="field">
+            <span>Declination (°)</span>
+            <input type="number" id="declinationInput" min="-85" max="85" step="1" inputmode="numeric" />
+          </label>
+          <label class="field">
+            <span>Star shape</span>
+            <select id="kSelect">
+              <option value="1">Pinpoint</option>
+              <option value="2">Slight trails OK</option>
+            </select>
+          </label>
+        </div>
+        <p class="hint">Declination and star shape apply to the complete NPF rule. 0° (the celestial equator) is the strictest; aiming nearer the pole allows longer exposures. The 500 rule is quick but lets stars trail on modern high-resolution sensors.</p>
+      </section>
+
+      <div class="modal-actions">
+        <button type="button" class="primary" data-close-settings>Done</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="app.js"></script>
 </body>
 </html>

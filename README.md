@@ -114,6 +114,21 @@ camera itself.
 - With BULB mode off, the camera uses its own shutter speed and the interval
   is the pause between photos.
 
+### Settings panel (gear icon)
+
+- **Appearance** — System / Dark / Light.
+- **If autofocus can't lock** — *Stop the shoot* (default) or *Skip that
+  frame*. Skipping moves on to the next frame (nothing is exposed for the
+  skipped one) and stops after 5 skips in a row, e.g. a lens cap left on.
+- **Equipment** — the sensor is picked automatically from the connected
+  camera's model name (a7CR → 3.76 µm pixels). Focal length and aperture
+  aren't sent over Bluetooth, so you enter them.
+- **Exposure for sharp stars** — *Manual* shows the NPF and 500-rule limits
+  under the timer (with a warning past NPF and a one-tap "use N s"); *Auto*
+  sets the exposure from the NPF rule (complete or simplified) or the 500
+  rule. The complete NPF rule also takes the declination you're aiming at
+  and whether slight trails are OK. Formulas: `public/astro.js`.
+
 ### How it works
 
 - Windows' own Bluetooth stack does the talking. On first use the server
@@ -262,7 +277,8 @@ server/
   cameraDiscovery.js       SSDP search
   mockCameraClient.js, sonyCameraClient.js, gphoto2Client.js   backends
   ptpip.js, ptpipConnection.js, ptpOperation.js, sonyOpcodes.js
-public/                    the browser UI
+public/                    the browser UI (astro.js: NPF / 500 rule, logo.svg)
 scripts/bluetooth-check.js Bluetooth diagnostics (npm run bluetooth:check)
+scripts/build-logo.js      regenerates public/logo.svg
 test/                      node:test suites (npm test), incl. a simulated Sony camera
 ```

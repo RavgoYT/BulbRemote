@@ -1,3 +1,5 @@
+import { SENSORS, sensorForModel, pixelPitchMicrons, exposureLimits, RULES } from './astro.js';
+
 const el = (id) => document.getElementById(id);
 
 // localStorage can be missing or throw (private browsing) — never let that break the page.
@@ -106,6 +108,61 @@ async function api(path, { method = 'GET', body } = {}) {
   return data;
 }
 
+// --- Preferences (this device): theme, autofocus failure, equipment ---
+const PREFS_KEY = 'bulbremote:prefs';
+const DEFAULT_PREFS = {
+  theme: 'system', // 'system' | 'dark' | 'light'
+  onFocusFail: 'stop', // 'stop' | 'skip'
+  sensor: 'auto', // 'auto' (from the connected camera) or a model like 'ILCE-7CR'
+  lastCameraModel: null, // remembered so 'auto' works before connecting
+  focalMm: null,
+  aperture: null,
+  exposureRule: 'manual', // 'manual' | 'npf-complete' | 'npf-simple' | 'rule500'
+  declinationDeg: 0,
+  k: 1,
+};
+let prefs = { ...DEFAULT_PREFS };
+try { prefs = { ...DEFAULT_PREFS, ...JSON.parse(storage.get(PREFS_KEY)) }; } catch { /* defaults */ }
+
+function savePrefs(patch) {
+  prefs = { ...prefs, ...patch };
+  storage.set(PREFS_KEY, JSON.stringify(prefs));
+}
+
+function applyTheme() {
+  if (prefs.theme === 'light' || prefs.theme === 'dark') document.documentElement.dataset.theme = prefs.theme;
+  else delete document.documentElement.dataset.theme;
+  const dark = getComputedStyle(document.documentElement).colorScheme.includes('dark');
+  document.querySelector('meta[name="theme-color"]').content = dark ? '#0e0e0e' : '#f3f3f1';
+}
+applyTheme();
+window.matchMedia('(prefers-color-scheme: light)').addEventListener('change', applyTheme);
+
+/** The sensor in use: chosen explicitly, or from the connected (or last) camera. */
+function currentSensor() {
+  if (prefs.sensor !== 'auto') return sensorForModel(prefs.sensor);
+  return sensorForModel(connection.state === 'connected' ? connection.model : prefs.lastCameraModel);
+}
+
+/** Star-trail limits for the saved equipment, or null if something's missing. */
+function currentLimits() {
+  const sensor = currentSensor();
+  if (!sensor || !(prefs.focalMm > 0) || !(prefs.aperture > 0)) return null;
+  return {
+    sensor,
+    ...exposureLimits({
+      focalMm: prefs.focalMm,
+      aperture: prefs.aperture,
+      sensor,
+      declinationDeg: prefs.declinationDeg,
+      k: prefs.k,
+      rule: prefs.exposureRule === 'manual' ? 'npf-complete' : prefs.exposureRule,
+    }),
+  };
+}
+
+const autoExposureOn = () => prefs.exposureRule !== 'manual' && bulbModeEnabled.checked;
+
 // --- Settings: form <-> object, remembered between visits ---
 // v2: exposure on the big timer, interval = gap after each shot. Settings
 // saved by the older layout (interval on the big timer) are ignored.
@@ -120,6 +177,7 @@ function currentSettings() {
     stopAfterEnabled: stopAfterEnabled.checked,
     stopAfterCount: Number(stopAfterCount.value),
     soundAlarmOnDisconnect: soundAlarmOnDisconnect.checked,
+    onFocusFail: prefs.onFocusFail,
   };
 }
 
@@ -177,6 +235,66 @@ function updateSummary() {
   summary.textContent = parts.join(' · ');
 }
 
+// --- Star-trail limit under the exposure timer; auto exposure ---
+const exposureHint = el('exposureHint');
+const fmtSeconds = (x) => (x >= 10 ? Math.floor(x) : Math.floor(x * 10) / 10) + ' s';
+
+function setExposureTimer(totalSeconds) {
+  exposureMinutes.value = Math.floor(totalSeconds / 60);
+  exposureSeconds.value = totalSeconds % 60;
+}
+
+function updateExposureHint() {
+  exposureHint.replaceChildren();
+  if (!bulbModeEnabled.checked) return;
+  const limits = currentLimits();
+  if (!limits) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'link-btn';
+    button.textContent = 'set your lens in Settings';
+    button.addEventListener('click', openSettings);
+    exposureHint.append('Sharp-star limit: ', button);
+    return;
+  }
+
+  const lens = `${prefs.focalMm} mm f/${prefs.aperture} · ${limits.sensor.name}`;
+  if (autoExposureOn()) {
+    // Auto: the timer follows the rule and can't be edited.
+    if (!isRunning) setExposureTimer(Math.min(limits.seconds, 59 * 60 + 59));
+    const strong = document.createElement('strong');
+    strong.textContent = `Auto · ${RULES[prefs.exposureRule]}: ${limits.seconds} s`;
+    exposureHint.append(strong, ` (${lens})`);
+    return;
+  }
+
+  // Manual: show the limits as a guide, warn when the timer goes past NPF.
+  const npf = limits['npf-complete'];
+  const npfWhole = Math.max(1, Math.floor(npf));
+  const chosen = Number(exposureMinutes.value) * 60 + Number(exposureSeconds.value);
+  const text = document.createElement('span');
+  text.textContent = `NPF ${fmtSeconds(npf)} · 500 rule ${fmtSeconds(limits.rule500)}`;
+  exposureHint.append(text);
+  if (chosen > npfWhole) {
+    const warn = document.createElement('span');
+    warn.className = 'warn';
+    warn.textContent = 'stars will trail';
+    exposureHint.append(warn);
+  }
+  if (!isRunning && chosen !== npfWhole) {
+    const use = document.createElement('button');
+    use.type = 'button';
+    use.className = 'link-btn';
+    use.textContent = `use ${npfWhole} s`;
+    use.addEventListener('click', () => {
+      setExposureTimer(npfWhole);
+      saveSettings();
+      updateControls();
+    });
+    exposureHint.append(use);
+  }
+}
+
 // --- Enabled / disabled controls ---
 // While a shoot runs everything is locked, so the screen always shows the
 // settings actually in use. When idle, controls that don't apply are dimmed:
@@ -186,12 +304,14 @@ function updateControls() {
   const exposureOn = bulbModeEnabled.checked;
   [bulbModeEnabled, gapSeconds, stopAfterEnabled, soundAlarmOnDisconnect]
     .forEach((control) => { control.disabled = lock; });
-  [exposureMinutes, exposureSeconds, ...stepperButtons].forEach((control) => { control.disabled = lock || !exposureOn; });
+  const exposureEditable = exposureOn && !autoExposureOn();
+  [exposureMinutes, exposureSeconds, ...stepperButtons].forEach((control) => { control.disabled = lock || !exposureEditable; });
   exposureRow.classList.toggle('inactive', !exposureOn);
   exposureCaption.textContent = exposureOn
     ? 'BULB exposure — how long the shutter stays open'
     : "BULB mode is off — the camera uses its own shutter speed";
   stopAfterCount.disabled = lock || !stopAfterEnabled.checked;
+  updateExposureHint();
   updateSummary();
 }
 
@@ -200,7 +320,10 @@ content.addEventListener('change', () => {
   updateControls();
   saveSettings();
 });
-content.addEventListener('input', updateSummary);
+content.addEventListener('input', () => {
+  updateSummary();
+  updateExposureHint();
+});
 
 // --- Stepper buttons and typed minutes/seconds ---
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
@@ -246,6 +369,90 @@ shutterBtn.addEventListener('click', async () => {
     shutterBtn.disabled = false;
   }
 });
+
+// --- Settings panel ---
+const settingsModal = el('settingsModal');
+const settingsBtn = el('settingsBtn');
+const sensorSelect = el('sensorSelect');
+const focalInput = el('focalInput');
+const apertureInput = el('apertureInput');
+const exposureRuleSelect = el('exposureRuleSelect');
+const declinationInput = el('declinationInput');
+const kSelect = el('kSelect');
+const equipmentHint = el('equipmentHint');
+
+function renderSensorOptions() {
+  const detected = sensorForModel(connection.state === 'connected' ? connection.model : prefs.lastCameraModel);
+  const autoLabel = detected
+    ? `Auto — ${detected.name} (${pixelPitchMicrons(detected).toFixed(2)} µm pixels)`
+    : 'Auto — from the connected camera';
+  sensorSelect.replaceChildren(
+    new Option(autoLabel, 'auto'),
+    ...SENSORS.map((s) => new Option(`${s.name} — ${pixelPitchMicrons(s).toFixed(2)} µm${s.crop !== 1 ? ', APS-C' : ''}`, s.model)),
+  );
+  sensorSelect.value = prefs.sensor;
+}
+
+function fillSettings() {
+  settingsModal.querySelectorAll('input[name="theme"]').forEach((r) => { r.checked = r.value === prefs.theme; });
+  settingsModal.querySelectorAll('input[name="onFocusFail"]').forEach((r) => { r.checked = r.value === prefs.onFocusFail; });
+  renderSensorOptions();
+  if (document.activeElement !== focalInput) focalInput.value = prefs.focalMm ?? '';
+  if (document.activeElement !== apertureInput) apertureInput.value = prefs.aperture ?? '';
+  exposureRuleSelect.value = prefs.exposureRule;
+  if (document.activeElement !== declinationInput) declinationInput.value = prefs.declinationDeg;
+  kSelect.value = String(prefs.k);
+  const usesNpfComplete = prefs.exposureRule === 'manual' || prefs.exposureRule === 'npf-complete';
+  declinationInput.disabled = !usesNpfComplete;
+  kSelect.disabled = !usesNpfComplete;
+  const sensor = currentSensor();
+  equipmentHint.textContent = sensor
+    ? `Using ${sensor.name}: ${pixelPitchMicrons(sensor).toFixed(2)} µm pixel pitch. Focal length and aperture aren't sent over Bluetooth, so enter the lens you're using.`
+    : "Connect the camera (or pick it above) so the sensor is known. Focal length and aperture aren't sent over Bluetooth, so enter them here.";
+}
+
+function openSettings() {
+  fillSettings();
+  settingsModal.classList.add('open');
+  settingsModal.querySelector('input[name="theme"]:checked')?.focus();
+}
+
+function closeSettings() {
+  settingsModal.classList.remove('open');
+  settingsBtn.focus();
+}
+
+const positiveNumber = (value) => {
+  const n = Number(value);
+  return value !== '' && Number.isFinite(n) && n > 0 ? n : null;
+};
+
+settingsModal.addEventListener('change', (event) => {
+  const t = event.target;
+  if (t.name === 'theme') { savePrefs({ theme: t.value }); applyTheme(); }
+  else if (t.name === 'onFocusFail') savePrefs({ onFocusFail: t.value });
+  else if (t === sensorSelect) savePrefs({ sensor: t.value });
+  else if (t === exposureRuleSelect) savePrefs({ exposureRule: t.value });
+  else if (t === kSelect) savePrefs({ k: Number(t.value) });
+  fillSettings();
+  updateControls();
+  saveSettings();
+});
+settingsModal.addEventListener('input', (event) => {
+  const t = event.target;
+  if (t === focalInput) savePrefs({ focalMm: positiveNumber(t.value) });
+  else if (t === apertureInput) savePrefs({ aperture: positiveNumber(t.value) });
+  else if (t === declinationInput) {
+    const d = Number(t.value);
+    savePrefs({ declinationDeg: Number.isFinite(d) ? Math.max(-85, Math.min(85, d)) : 0 });
+  } else return;
+  fillSettings();
+  updateControls();
+});
+
+settingsBtn.addEventListener('click', openSettings);
+settingsModal.querySelector('[data-close-settings]').addEventListener('click', closeSettings);
+settingsModal.addEventListener('click', (event) => { if (event.target === settingsModal) closeSettings(); });
 
 // --- Connect / disconnect dialog ---
 let discoveryRun = 0;
@@ -296,7 +503,9 @@ connectBtn.addEventListener('click', openModal);
 connectModal.querySelectorAll('[data-close]').forEach((btn) => btn.addEventListener('click', closeModal));
 connectModal.addEventListener('click', (event) => { if (event.target === connectModal) closeModal(); });
 document.addEventListener('keydown', (event) => {
-  if (event.key === 'Escape' && connectModal.classList.contains('open')) closeModal();
+  if (event.key !== 'Escape') return;
+  if (connectModal.classList.contains('open')) closeModal();
+  if (settingsModal.classList.contains('open')) closeSettings();
 });
 hostInput.addEventListener('keydown', (event) => { if (event.key === 'Enter') modalConnect.click(); });
 
@@ -360,6 +569,9 @@ function connectWebSocket() {
 function applyConnectionStatus(status) {
   connection = status;
   const { state } = status;
+  if (state === 'connected' && sensorForModel(status.model) && status.model !== prefs.lastCameraModel) {
+    savePrefs({ lastCameraModel: status.model });
+  }
   statusDot.className = 'dot ' + (state === 'connected' ? 'connected' : state === 'connecting' ? 'searching' : state === 'failed' ? 'failed' : '');
   statusLabel.textContent = state === 'connected' ? (status.model || 'Camera') : 'No camera';
   connectBtn.textContent =
@@ -373,6 +585,7 @@ function applyConnectionStatus(status) {
   else if (state === 'disconnected' && status.message) showMessage(status.message);
   else if (state === 'connecting') showMessage(status.message || 'Connecting to the camera…', 'info');
   else if (state === 'connected' && !message.classList.contains('error')) showMessage('');
+  updateControls(); // the sensor, and so the star-trail limit, may have changed
 }
 
 function describeStop(state) {
@@ -411,6 +624,9 @@ function applySessionState(state) {
     if (stop) showMessage(...stop);
   }
   lastRunKey = runKey;
+  if (isRunning && state.shotsSkipped > 0) {
+    showMessage(`Skipped ${state.shotsSkipped} frame${state.shotsSkipped === 1 ? '' : 's'}: ${state.lastSkipReason}`, 'info');
+  }
 
   updateControls();
 }

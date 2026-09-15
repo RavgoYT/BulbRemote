@@ -228,6 +228,52 @@ test('emergencyStop closes an open bulb', async () => {
   assert.ok(count(camera, 'closeBulb') >= 1);
 });
 
+test('skip mode: a skippable failure skips the frame and carries on', async () => {
+  const camera = await recordingCamera();
+  let attempt = 0;
+  camera.triggerShutter = async () => {
+    attempt++;
+    if (attempt === 2) throw Object.assign(new Error("Autofocus couldn't lock"), { skippable: true, shutterClosed: true });
+  };
+  const engine = makeEngine(camera);
+  engine.start({ ...BASE, onFocusFail: 'skip', stopAfterEnabled: true, stopAfterCount: 3 });
+  const final = await untilStopped(engine);
+  assert.equal(final.stopReason, 'reachedShotLimit');
+  assert.equal(final.shotsTaken, 3, 'stop-after counts pictures actually taken');
+  assert.equal(final.shotsSkipped, 1);
+  assert.match(final.lastSkipReason, /Autofocus/);
+});
+
+test('stop mode (default): the same failure ends the run', async () => {
+  const camera = await recordingCamera();
+  camera.triggerShutter = async () => { throw Object.assign(new Error("Autofocus couldn't lock"), { skippable: true }); };
+  const engine = makeEngine(camera);
+  engine.start({ ...BASE, stopAfterEnabled: true, stopAfterCount: 3 });
+  const final = await untilStopped(engine);
+  assert.match(final.stopReason, /Autofocus/);
+  assert.equal(final.shotsSkipped, 0);
+});
+
+test('skip mode gives up after too many skipped frames in a row', async () => {
+  const camera = await recordingCamera();
+  camera.triggerShutter = async () => { throw Object.assign(new Error('lens cap on?'), { skippable: true }); };
+  const engine = makeEngine(camera);
+  engine.start({ ...BASE, onFocusFail: 'skip' });
+  const final = await untilStopped(engine);
+  assert.match(final.stopReason, /5 frames in a row/);
+  assert.equal(final.shotsSkipped, 5);
+});
+
+test('skip mode never skips errors that are not marked skippable', async () => {
+  const camera = await recordingCamera();
+  camera.triggerShutter = async () => { throw new Error('link dropped'); };
+  const engine = makeEngine(camera);
+  engine.start({ ...BASE, onFocusFail: 'skip' });
+  const final = await untilStopped(engine);
+  assert.equal(final.stopReason, 'error: link dropped');
+  assert.equal(final.shotsSkipped, 0);
+});
+
 test('validation rejects unsafe or malformed settings', () => {
   const bad = [
     [undefined, /missing/],

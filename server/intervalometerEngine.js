@@ -31,7 +31,12 @@ export const LIMITS = {
   minGapSeconds: 1, // Sony bodies miss the next press with no pause at all
   maxGapSeconds: 3600,
   maxStopAfterCount: 100000,
+  // In "skip" mode, give up after this many skipped frames in a row (lens cap
+  // on, fogged lens, pitch dark) rather than skipping all night.
+  maxConsecutiveSkips: 5,
 };
+
+export const FOCUS_FAIL_MODES = ['stop', 'skip'];
 
 const CLOSE_BULB_ATTEMPTS = 3;
 const CLOSE_BULB_RETRY_MS = 500;
@@ -52,6 +57,8 @@ export class IntervalometerEngine extends EventEmitter {
       runState: 'idle', // 'idle' | 'running' | 'stopped'
       stopReason: null,
       shotsTaken: 0,
+      shotsSkipped: 0, // frames skipped because the camera couldn't take them (skip mode)
+      lastSkipReason: null,
       elapsed: 0,
       startedAt: null,
       nextShotAt: null, // epoch ms of the next scheduled shot, while running
@@ -93,6 +100,8 @@ export class IntervalometerEngine extends EventEmitter {
       runState: 'running',
       stopReason: null,
       shotsTaken: 0,
+      shotsSkipped: 0,
+      lastSkipReason: null,
       elapsed: 0,
       startedAt,
       nextShotAt: startedAt,
@@ -221,6 +230,7 @@ export class IntervalometerEngine extends EventEmitter {
   async _runLoop(runId, settings) {
     const gapMs = settings.gapSeconds * this.secondMs;
     const live = () => runId === this._runId;
+    let consecutiveSkips = 0;
 
     while (live()) {
       const reachable = await this.camera.isReachable();
@@ -230,8 +240,25 @@ export class IntervalometerEngine extends EventEmitter {
         return;
       }
 
-      await this._takeShot(runId, settings);
+      try {
+        await this._takeShot(runId, settings);
+      } catch (err) {
+        // Only errors the backend marks as skippable (nothing was exposed and
+        // the shutter is known closed, e.g. autofocus couldn't lock), and only
+        // when the user chose to skip. Everything else ends the run.
+        if (!(err.skippable && settings.onFocusFail === 'skip') || !live()) throw err;
+        consecutiveSkips++;
+        this._set({ shotsSkipped: this.state.shotsSkipped + 1, lastSkipReason: err.message });
+        if (consecutiveSkips >= LIMITS.maxConsecutiveSkips) {
+          throw new Error(`${consecutiveSkips} frames in a row couldn't be taken, so the shoot stopped. Last reason: ${err.message}`);
+        }
+        const nextShotAt = Date.now() + gapMs;
+        this._set({ nextShotAt });
+        await this._sleep(nextShotAt - Date.now());
+        continue;
+      }
       if (!live()) return;
+      consecutiveSkips = 0;
 
       const shotsTaken = this.state.shotsTaken + 1;
       this._set({ shotsTaken });
@@ -278,6 +305,7 @@ export function validateSettings(raw) {
     stopAfterEnabled: bool('stopAfterEnabled'),
     stopAfterCount: 0,
     soundAlarmOnDisconnect: bool('soundAlarmOnDisconnect'),
+    onFocusFail: FOCUS_FAIL_MODES.includes(raw.onFocusFail) ? raw.onFocusFail : 'stop',
   };
 
   if (settings.bulbModeEnabled) {
