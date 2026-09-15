@@ -11,9 +11,10 @@
   --text-2: rgba(255, 255, 255, 0.45);
   --text-3: rgba(255, 255, 255, 0.20);
 
-  --accent: rgba(167, 165, 249, 0.9);
-  --accent-dim: rgba(167, 165, 249, 0.10);
-  --accent-border: rgba(167, 165, 249, 0.25);
+  /* Rose accent — Nostalgia Rose #a4777d brightened to #c89399 (same as the logo). */
+  --accent: #c89399;
+  --accent-dim: rgba(200, 147, 153, 0.12);
+  --accent-border: rgba(200, 147, 153, 0.32);
 
   --danger: #e5484d;
   --danger-dim: rgba(229, 72, 77, 0.12);
@@ -41,9 +42,9 @@
   --text: rgba(0, 0, 0, 0.82);
   --text-2: rgba(0, 0, 0, 0.55);
   --text-3: rgba(0, 0, 0, 0.3);
-  --accent: #5652d8;
-  --accent-dim: rgba(86, 82, 216, 0.1);
-  --accent-border: rgba(86, 82, 216, 0.32);
+  --accent: #8a4a54; /* darker rose so text and toggles stay readable on light */
+  --accent-dim: rgba(138, 74, 84, 0.1);
+  --accent-border: rgba(138, 74, 84, 0.32);
   --danger: #d93a40;
   --danger-dim: rgba(217, 58, 64, 0.1);
   --danger-border: rgba(217, 58, 64, 0.35);
@@ -62,9 +63,9 @@
     --text: rgba(0, 0, 0, 0.82);
     --text-2: rgba(0, 0, 0, 0.55);
     --text-3: rgba(0, 0, 0, 0.3);
-    --accent: #5652d8;
-    --accent-dim: rgba(86, 82, 216, 0.1);
-    --accent-border: rgba(86, 82, 216, 0.32);
+    --accent: #8a4a54;
+    --accent-dim: rgba(138, 74, 84, 0.1);
+    --accent-border: rgba(138, 74, 84, 0.32);
     --danger: #d93a40;
     --danger-dim: rgba(217, 58, 64, 0.1);
     --danger-border: rgba(217, 58, 64, 0.35);
@@ -161,13 +162,6 @@ input::placeholder { color: var(--text-3); opacity: 1; }
   display: flex;
   align-items: center;
   gap: 8px;
-}
-
-.brand-logo {
-  width: 26px;
-  height: 26px;
-  flex-shrink: 0;
-  display: block;
 }
 
 /* Header controls: 32px visible, same corner radius as every other control.

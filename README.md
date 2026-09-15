@@ -279,6 +279,7 @@ server/
   ptpip.js, ptpipConnection.js, ptpOperation.js, sonyOpcodes.js
 public/                    the browser UI (astro.js: NPF / 500 rule, logo.svg)
 scripts/bluetooth-check.js Bluetooth diagnostics (npm run bluetooth:check)
-scripts/build-logo.js      regenerates public/logo.svg
+scripts/build-logo.js      regenerates the logos (add --png for 1024 px PNGs)
+branding/                  logo-rose / logo-spectrum as SVG + PNG (public/logo.svg is the tab icon)
 test/                      node:test suites (npm test), incl. a simulated Sony camera
 ```
