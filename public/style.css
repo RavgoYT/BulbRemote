@@ -23,6 +23,14 @@
   --grid-line: rgba(255, 255, 255, 0.03);
   --shadow: rgba(0, 0, 0, 0.8);
 
+  /* Status colours (tokens so the red night theme can recolour them too) */
+  --ok: #22c55e;
+  --ok-text: #22a55a;
+  --ok-border: rgba(34, 165, 90, 0.35);
+  --busy: #eab308;
+  --warn: #d99a1e;
+  --shutter: var(--accent);
+
   --tap: 44px; /* minimum touch target (Apple HIG) */
   --disabled-opacity: 0.4;
   --radius-control: 8px; /* steppers, buttons, chips, inputs */
@@ -52,6 +60,36 @@
   --shadow: rgba(0, 0, 0, 0.18);
   color-scheme: light;
 }
+/* Red night theme: dim red on true black only, so the screen doesn't ruin
+   dark adaptation at a dark-sky site. No white, green, blue or amber anywhere;
+   status is told apart by brightness instead of hue. */
+:root[data-theme='red'] {
+  --bg: #000000;
+  --surface: #070000;
+  --surface-2: #0d0101;
+  --surface-3: #140202;
+  --border: rgba(170, 20, 10, 0.2);
+  --border-hover: rgba(170, 20, 10, 0.38);
+  --text: #b3200f;
+  --text-2: #7a150a;
+  --text-3: #4a0d06;
+  --accent: #c42412;
+  --accent-dim: rgba(196, 36, 18, 0.12);
+  --accent-border: rgba(196, 36, 18, 0.35);
+  --danger: #e02a14;
+  --danger-dim: rgba(224, 42, 20, 0.12);
+  --danger-border: rgba(224, 42, 20, 0.4);
+  --grid-line: rgba(140, 16, 8, 0.07);
+  --shadow: rgba(0, 0, 0, 0.9);
+  --ok: #d62a14;
+  --ok-text: #c42412;
+  --ok-border: rgba(196, 36, 18, 0.45);
+  --busy: #6e1308;
+  --warn: #e02a14;
+  --shutter: #8f1a0c;
+  color-scheme: dark;
+}
+
 @media (prefers-color-scheme: light) {
   :root:not([data-theme]) {
     --bg: #f3f3f1;
@@ -154,8 +192,8 @@ input::placeholder { color: var(--text-3); opacity: 1; }
   background: var(--text-2);
   transition: background 0.15s;
 }
-.dot.searching { background: #eab308; }
-.dot.connected { background: #22c55e; }
+.dot.searching { background: var(--busy); }
+.dot.connected { background: var(--ok); }
 .dot.failed { background: var(--danger); }
 
 .topbar-actions {
@@ -194,7 +232,7 @@ input::placeholder { color: var(--text-3); opacity: 1; }
   text-transform: uppercase;
   padding: 0 12px;
 }
-.chip.connected { color: #22a55a; border-color: rgba(34, 165, 90, 0.35); }
+.chip.connected { color: var(--ok-text); border-color: var(--ok-border); }
 .chip:disabled { opacity: var(--disabled-opacity); cursor: not-allowed; }
 
 .icon-btn {
@@ -337,7 +375,7 @@ input::placeholder { color: var(--text-3); opacity: 1; }
   font-variant-numeric: tabular-nums;
 }
 .exposure-hint strong { color: var(--text); font-weight: 500; }
-.exposure-hint .warn { color: #d99a1e; }
+.exposure-hint .warn { color: var(--warn); }
 
 .link-btn {
   font-size: 12px;
@@ -369,6 +407,9 @@ input::placeholder { color: var(--text-3); opacity: 1; }
   margin: 0 0 10px;
 }
 .settings-section p.hint { margin: 8px 0 0; }
+.settings-section p.theme-hint { margin: -4px 0 10px; }
+.lens-format { margin-top: 10px; }
+.segmented input:disabled + span { opacity: var(--disabled-opacity); }
 
 .segmented {
   display: flex;
@@ -548,7 +589,7 @@ input::placeholder { color: var(--text-3); opacity: 1; }
   height: 68px;
   flex-shrink: 0;
   border-radius: 50%;
-  background: var(--danger);
+  background: var(--shutter);
   border: none;
   padding: 0;
   cursor: pointer;

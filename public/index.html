@@ -10,7 +10,7 @@
     // Apply the saved theme before first paint (no dark→light flash).
     try {
       var theme = (JSON.parse(localStorage.getItem('bulbremote:prefs')) || {}).theme;
-      if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme;
+      if (theme === 'light' || theme === 'dark' || theme === 'red') document.documentElement.dataset.theme = theme;
     } catch (e) { /* no saved prefs */ }
   </script>
   <!-- Served locally so the UI looks right with no internet (camera Wi-Fi). -->
@@ -148,10 +148,12 @@
 
       <section class="settings-section">
         <h3>Appearance</h3>
+        <p class="hint theme-hint">Red is for dark-sky sites: dim red on black keeps your night vision. Turn your screen brightness down too.</p>
         <div class="segmented" role="radiogroup" aria-label="Theme">
           <label><input type="radio" name="theme" value="system" /><span>System</span></label>
           <label><input type="radio" name="theme" value="dark" /><span>Dark</span></label>
           <label><input type="radio" name="theme" value="light" /><span>Light</span></label>
+          <label><input type="radio" name="theme" value="red" /><span>Red</span></label>
         </div>
       </section>
 
@@ -172,13 +174,20 @@
             <select id="sensorSelect"></select>
           </label>
           <label class="field">
-            <span>Focal length (mm)</span>
+            <span>Focal length (mm, as on the lens)</span>
             <input type="number" id="focalInput" min="1" max="2000" step="1" inputmode="decimal" placeholder="e.g. 20" />
           </label>
           <label class="field">
             <span>Aperture (f/)</span>
             <input type="number" id="apertureInput" min="0.7" max="64" step="0.1" inputmode="decimal" placeholder="e.g. 1.8" />
           </label>
+        </div>
+        <div class="field full lens-format">
+          <span>Lens made for</span>
+          <div class="segmented" role="radiogroup" aria-label="Lens format">
+            <label><input type="radio" name="lensFormat" value="full" /><span>Full frame</span></label>
+            <label><input type="radio" name="lensFormat" value="apsc" /><span>APS-C (crop mode)</span></label>
+          </div>
         </div>
         <p class="hint" id="equipmentHint">The sensor comes from the connected camera. Focal length and aperture can't be read over Bluetooth, so enter them here.</p>
       </section>

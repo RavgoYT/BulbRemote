@@ -111,11 +111,12 @@ async function api(path, { method = 'GET', body } = {}) {
 // --- Preferences (this device): theme, autofocus failure, equipment ---
 const PREFS_KEY = 'bulbremote:prefs';
 const DEFAULT_PREFS = {
-  theme: 'system', // 'system' | 'dark' | 'light'
+  theme: 'system', // 'system' | 'dark' | 'light' | 'red'
   onFocusFail: 'stop', // 'stop' | 'skip'
   sensor: 'auto', // 'auto' (from the connected camera) or a model like 'ILCE-7CR'
   lastCameraModel: null, // remembered so 'auto' works before connecting
   focalMm: null,
+  lensFormat: 'full', // 'full' | 'apsc' (APS-C lens on a full-frame body)
   aperture: null,
   exposureRule: 'manual', // 'manual' | 'npf-complete' | 'npf-simple' | 'rule500'
   declinationDeg: 0, // 0 = worst case, what Michaud recommends when unsure
@@ -139,10 +140,10 @@ function savePrefs(patch) {
 }
 
 function applyTheme() {
-  if (prefs.theme === 'light' || prefs.theme === 'dark') document.documentElement.dataset.theme = prefs.theme;
+  if (['light', 'dark', 'red'].includes(prefs.theme)) document.documentElement.dataset.theme = prefs.theme;
   else delete document.documentElement.dataset.theme;
   const dark = getComputedStyle(document.documentElement).colorScheme.includes('dark');
-  document.querySelector('meta[name="theme-color"]').content = dark ? '#0e0e0e' : '#f3f3f1';
+  document.querySelector('meta[name="theme-color"]').content = prefs.theme === 'red' ? '#000000' : dark ? '#0e0e0e' : '#f3f3f1';
 }
 applyTheme();
 window.matchMedia('(prefers-color-scheme: light)').addEventListener('change', applyTheme);
@@ -166,6 +167,7 @@ function currentLimits() {
       declinationDeg: prefs.declinationDeg,
       k: prefs.k,
       rule: prefs.exposureRule === 'manual' ? 'npf-complete' : prefs.exposureRule,
+      apsc: prefs.lensFormat === 'apsc',
     }),
   };
 }
@@ -267,7 +269,8 @@ function updateExposureHint() {
     return;
   }
 
-  const lens = `${prefs.focalMm} mm f/${prefs.aperture} · ${limits.sensor.name}`;
+  const apscLens = prefs.lensFormat === 'apsc' && limits.sensor.crop === 1;
+  const lens = `${prefs.focalMm} mm f/${prefs.aperture}${apscLens ? ' APS-C' : ''} · ${limits.sensor.name}`;
   if (autoExposureOn()) {
     // Auto: the timer follows the rule and can't be edited.
     if (!isRunning) setExposureTimer(Math.min(limits.seconds, 59 * 60 + 59));
@@ -409,6 +412,12 @@ function renderSensorOptions() {
 function fillSettings() {
   settingsModal.querySelectorAll('input[name="theme"]').forEach((r) => { r.checked = r.value === prefs.theme; });
   settingsModal.querySelectorAll('input[name="onFocusFail"]').forEach((r) => { r.checked = r.value === prefs.onFocusFail; });
+  // APS-C bodies are always crop; the lens switch only means something on full frame.
+  const bodyIsApsc = currentSensor()?.crop > 1;
+  settingsModal.querySelectorAll('input[name="lensFormat"]').forEach((r) => {
+    r.checked = r.value === (bodyIsApsc ? 'apsc' : prefs.lensFormat);
+    r.disabled = bodyIsApsc;
+  });
   renderSensorOptions();
   if (document.activeElement !== focalInput) focalInput.value = prefs.focalMm ?? '';
   if (document.activeElement !== apertureInput) apertureInput.value = prefs.aperture ?? '';
@@ -423,9 +432,13 @@ function fillSettings() {
   declinationInput.disabled = !usesNpfComplete;
   kSelect.disabled = !usesNpfComplete;
   const sensor = currentSensor();
+  const notSent = "Focal length and aperture aren't sent over Bluetooth, so enter the lens you're using — the focal length printed on it, not a full-frame equivalent.";
+  const apscNote = prefs.lensFormat === 'apsc' && sensor && sensor.crop === 1
+    ? ' APS-C crop mode keeps the same pixels, so the NPF limit stays the same; only the 500 rule gets 1.5× stricter.'
+    : '';
   equipmentHint.textContent = sensor
-    ? `Using ${sensor.name}: ${pixelPitchMicrons(sensor).toFixed(2)} µm pixel pitch. Focal length and aperture aren't sent over Bluetooth, so enter the lens you're using.`
-    : "Connect the camera (or pick it above) so the sensor is known. Focal length and aperture aren't sent over Bluetooth, so enter them here.";
+    ? `Using ${sensor.name}: ${pixelPitchMicrons(sensor).toFixed(2)} µm pixel pitch. ${notSent}${apscNote}`
+    : `Connect the camera (or pick it above) so the sensor is known. ${notSent}`;
 }
 
 function openSettings() {
@@ -448,6 +461,7 @@ settingsModal.addEventListener('change', (event) => {
   const t = event.target;
   if (t.name === 'theme') { savePrefs({ theme: t.value }); applyTheme(); }
   else if (t.name === 'onFocusFail') savePrefs({ onFocusFail: t.value });
+  else if (t.name === 'lensFormat') savePrefs({ lensFormat: t.value });
   else if (t === sensorSelect) savePrefs({ sensor: t.value });
   else if (t === exposureRuleSelect) savePrefs({ exposureRule: t.value });
   else if (t === kSelect) savePrefs({ k: Number(t.value) });

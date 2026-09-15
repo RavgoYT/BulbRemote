@@ -73,6 +73,22 @@ test('matches independent sources: Michaud, Loef calculator, PhotoPills', () => 
   close(npfCompleteSeconds({ ...z6, k: 1 }), 8.63, 0.06, 'PhotoPills Accurate = k 1');
 });
 
+test('APS-C lens on a full-frame body: 500 rule gets 1.5x stricter, NPF unchanged', () => {
+  const base = { focalMm: 16, aperture: 1.4, sensor: sensorForModel('ILCE-7CR'), k: 2 };
+  const full = exposureLimits(base);
+  const apsc = exposureLimits({ ...base, apsc: true });
+  assert.equal(full.crop, 1);
+  assert.equal(apsc.crop, 1.5);
+  close(full.rule500, 31.25, 0.01, 'full-frame 500 rule');
+  close(apsc.rule500, 20.83, 0.01, 'crop-mode 500 rule');
+  assert.equal(apsc['npf-complete'], full['npf-complete'], 'same pixels, same NPF');
+  assert.equal(apsc['npf-simple'], full['npf-simple']);
+
+  // An APS-C body is already 1.5 — the switch never compounds it.
+  const a6700 = { focalMm: 16, aperture: 1.4, sensor: sensorForModel('ILCE-6700') };
+  assert.equal(exposureLimits({ ...a6700, apsc: true }).crop, 1.5);
+});
+
 test('exposureLimits never recommends less than 1 s, and is null without equipment', () => {
   assert.equal(exposureLimits({ focalMm: 600, aperture: 1, sensor: sensorForModel('ILCE-7CR') }).seconds, 1);
   assert.equal(exposureLimits({ focalMm: 20, aperture: 1.8, sensor: null }).seconds, null);

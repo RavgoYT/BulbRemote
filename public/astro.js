@@ -74,10 +74,15 @@ export const RULES = {
  * All limits for the given equipment, plus the one the chosen rule gives,
  * rounded down to whole seconds (the exposure timer's resolution). Rounding
  * down keeps stars inside the limit.
+ *
+ * `apsc: true` = an APS-C lens on a full-frame body, which puts the camera in
+ * crop mode. That crops the frame but keeps the same pixels, so only the 500
+ * rule (which works on the crop factor) changes; NPF uses the real focal
+ * length and pixel pitch and gives the same answer.
  */
-export function exposureLimits({ focalMm, aperture, sensor, declinationDeg = 0, k = 1, rule = 'npf-complete' }) {
+export function exposureLimits({ focalMm, aperture, sensor, declinationDeg = 0, k = 1, rule = 'npf-complete', apsc = false }) {
   const pixelPitch = sensor ? pixelPitchMicrons(sensor) : null;
-  const crop = sensor ? sensor.crop : 1;
+  const crop = sensor ? (apsc ? Math.max(sensor.crop, 1.5) : sensor.crop) : 1;
   const limits = {
     pixelPitch,
     'npf-complete': npfCompleteSeconds({ aperture, pixelPitch, focalMm, declinationDeg, k }),
@@ -85,5 +90,5 @@ export function exposureLimits({ focalMm, aperture, sensor, declinationDeg = 0, 
     rule500: rule500Seconds({ focalMm, crop }),
   };
   const chosen = limits[rule];
-  return { ...limits, rule, seconds: chosen == null ? null : Math.max(1, Math.floor(chosen)) };
+  return { ...limits, crop, rule, seconds: chosen == null ? null : Math.max(1, Math.floor(chosen)) };
 }

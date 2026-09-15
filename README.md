@@ -116,13 +116,16 @@ camera itself.
 
 ### Settings panel (gear icon)
 
-- **Appearance** — System / Dark / Light.
+- **Appearance** — System / Dark / Light / **Red** (dim red on black for dark-sky sites; every colour, including status, turns red).
 - **If autofocus can't lock** — *Stop the shoot* (default) or *Skip that
   frame*. Skipping moves on to the next frame (nothing is exposed for the
   skipped one) and stops after 5 skips in a row, e.g. a lens cap left on.
 - **Equipment** — the sensor is picked automatically from the connected
   camera's model name (a7CR → 3.76 µm pixels). Focal length and aperture
-  aren't sent over Bluetooth, so you enter them.
+  aren't sent over Bluetooth, so you enter them (the focal length printed on
+  the lens). **Lens made for: Full frame / APS-C** — an APS-C lens puts a
+  full-frame body in crop mode, which makes the 500 rule 1.5× stricter; NPF
+  is unchanged because the pixels are the same size.
 - **Exposure for sharp stars** — *Manual* shows the NPF and 500-rule limits
   under the timer (with a warning past NPF and a one-tap "use N s"); *Auto*
   sets the exposure from the NPF rule (complete or simplified) or the 500
