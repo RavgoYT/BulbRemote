@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#0e0e0e" />
+  <title>BulbRemote — Bluetooth intervalometer for Sony cameras</title>
+  <meta name="description" content="Bulb timelapses on your Sony camera over Bluetooth. Set the exposure, set the interval, and let it shoot — with sharp-star exposure guidance built in." />
+  <meta property="og:title" content="BulbRemote" />
+  <meta property="og:description" content="A Bluetooth intervalometer for Sony cameras." />
+  <meta property="og:image" content="assets/logo-512.png" />
+  <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+  <link rel="stylesheet" href="site.css" />
+</head>
+<body>
+  <div class="grid-texture" aria-hidden="true"></div>
+
+  <header class="nav">
+    <a class="brand" href="./">
+      <img src="assets/logo-512.png" alt="" width="28" height="28" />
+      <span>BulbRemote</span>
+    </a>
+    <nav class="nav-links" aria-label="Sections">
+      <a href="#features">Features</a>
+      <a href="#how">How it works</a>
+      <a class="btn primary small" href="app/">Open in browser</a>
+    </nav>
+  </header>
+
+  <main>
+    <!-- Hero -->
+    <section class="hero">
+      <div class="hero-copy">
+        <img class="hero-logo" src="assets/logo-512.png" alt="BulbRemote logo" width="88" height="88" />
+        <p class="eyebrow">Bluetooth intervalometer · Sony Alpha</p>
+        <h1>Long exposures,<br />without the cable.</h1>
+        <p class="lede">BulbRemote runs bulb timelapses on your Sony camera over Bluetooth. Set the exposure, set the interval, and let it shoot — with sharp-star exposure guidance built in.</p>
+
+        <div class="actions">
+          <a class="btn primary" href="app/">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="14" rx="2" /><path d="M8 21h8M12 18v3" /></svg>
+            Open in browser
+          </a>
+          <span class="store" aria-disabled="true" title="Coming soon">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="6.5" y="2.5" width="11" height="19" rx="2.5" /><path d="M10.5 18.5h3" /></svg>
+            <span><small>Coming soon to the</small>App Store</span>
+          </span>
+          <span class="store" aria-disabled="true" title="Coming soon">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5v15l12-7.5z" /></svg>
+            <span><small>Coming soon to</small>Google Play</span>
+          </span>
+        </div>
+
+        <p class="meta">Free · Tested on Sony a7CR · Bluetooth LE</p>
+      </div>
+
+      <figure class="hero-shot">
+        <div class="phone">
+          <img src="assets/app-dark.png" alt="The BulbRemote app: BULB exposure timer, interval and stop-after settings, with a sharp-star exposure hint" width="390" height="844" />
+        </div>
+      </figure>
+    </section>
+
+    <!-- Features -->
+    <section class="section" id="features">
+      <div class="divider"><span>Features</span><i></i></div>
+      <div class="cards">
+        <article class="card">
+          <span class="index">01</span>
+          <h3>Bluetooth, not Wi-Fi</h3>
+          <p>Uses the camera's own remote-control protocol — a fraction of Wi-Fi's battery drain, no cables, and you only pair once.</p>
+        </article>
+        <article class="card">
+          <span class="index">02</span>
+          <h3>Sharp stars, worked out</h3>
+          <p>Enter your lens and it shows the NPF and 500-rule limits for your sensor — or sets the exposure for you.</p>
+        </article>
+        <article class="card">
+          <span class="index">03</span>
+          <h3>Never guesses</h3>
+          <p>Waits for focus, confirms every shutter open and close, and stops rather than pressing twice when something's unclear.</p>
+        </article>
+        <article class="card">
+          <span class="index">04</span>
+          <h3>Exposure, then a pause</h3>
+          <p>The interval counts from the end of each shot, so exposure and interval can never collide — and it tells you how long the run takes.</p>
+        </article>
+      </div>
+    </section>
+
+    <!-- Night mode -->
+    <section class="section split">
+      <figure class="night-shot">
+        <div class="phone red">
+          <img src="assets/app-red.png" alt="The BulbRemote app in red night mode: dim red on black" width="390" height="844" loading="lazy" />
+        </div>
+      </figure>
+      <div class="split-copy">
+        <div class="divider"><span>Night mode</span><i></i></div>
+        <h2>Built for dark-sky sites.</h2>
+        <p>Red mode turns everything dim red on true black — status lights, warnings, the shutter button — so a glance at your phone doesn't cost you your night vision.</p>
+        <ul class="ticks">
+          <li>Dark, light and red themes</li>
+          <li>Keeps your computer awake during a shoot</li>
+          <li>Skip or stop when autofocus can't lock</li>
+        </ul>
+      </div>
+    </section>
+
+    <!-- How it works -->
+    <section class="section" id="how">
+      <div class="divider"><span>How it works</span><i></i></div>
+      <ol class="steps">
+        <li>
+          <span class="index">01</span>
+          <div>
+            <h3>Pair the camera</h3>
+            <p>On the camera, turn on <em>Bluetooth Function</em> and <em>Bluetooth Rmt Ctrl</em>, then press Connect. The first time, confirm the pairing on the camera.</p>
+          </div>
+        </li>
+        <li>
+          <span class="index">02</span>
+          <div>
+            <h3>Set exposure and interval</h3>
+            <p>Camera in M with shutter speed BULB. Choose how long the shutter stays open and the pause between shots.</p>
+          </div>
+        </li>
+        <li>
+          <span class="index">03</span>
+          <div>
+            <h3>Press the shutter</h3>
+            <p>BulbRemote takes it from there — every exposure timed, every close confirmed, and a clear message if the camera needs you.</p>
+          </div>
+        </li>
+      </ol>
+    </section>
+
+    <!-- Compatibility -->
+    <section class="section">
+      <div class="divider"><span>Cameras</span><i></i></div>
+      <p class="section-note">Sony Alpha bodies with Bluetooth remote control. Tested end to end on the a7CR; the others use the same remote protocol.</p>
+      <ul class="chips">
+        <li class="tested">a7CR · tested</li>
+        <li>a7C II</li>
+        <li>a7 IV</li>
+        <li>a7R V</li>
+        <li>a7C</li>
+        <li>a7 III</li>
+        <li>a1</li>
+        <li>a6700</li>
+        <li>ZV-E10</li>
+      </ul>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="dev">
+      <img src="assets/logo-512.png" alt="" width="36" height="36" />
+      <div>
+        <p class="dev-line">Designed &amp; built by <strong>ravgo</strong></p>
+        <p class="dev-sub">Say hi, report a camera that works, or follow along.</p>
+      </div>
+      <div class="dev-links">
+        <a class="btn ghost" href="https://github.com/ravgoyt" target="_blank" rel="noopener">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18l-6-6 6-6M15 6l6 6-6 6" /></svg>
+          GitHub · ravgoyt
+        </a>
+        <button class="btn ghost" type="button" id="discordBtn" data-handle="ravgo" aria-live="polite">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z" /></svg>
+          <span>Discord · ravgo</span>
+        </button>
+      </div>
+    </div>
+    <p class="legal">© <span id="year">2026</span> BulbRemote · Not affiliated with Sony. Sony and Alpha are trademarks of Sony Group Corporation.</p>
+  </footer>
+
+  <script src="site.js"></script>
+</body>
+</html>

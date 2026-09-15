@@ -46,7 +46,7 @@ two camera settings.
    npm install
    npm start
    ```
-3. Open `http://localhost:8787`.
+3. Open `http://localhost:8787/app/` for the app (the website is at `http://localhost:8787/`).
 
 You'll get the full working UI against the mock backend immediately —
 settings, shot counter, timer, stop-after logic, all real. No hardware needed.
@@ -283,9 +283,29 @@ server/
   cameraDiscovery.js       SSDP search
   mockCameraClient.js, sonyCameraClient.js, gphoto2Client.js   backends
   ptpip.js, ptpipConnection.js, ptpOperation.js, sonyOpcodes.js
-public/                    the browser UI (astro.js: NPF / 500 rule, logo.svg)
+public/                    the app UI, served at /app/ (astro.js: NPF / 500 rule, logo.svg, favicon.svg)
+site/                      the website, served at / — self-contained static folder (fonts, assets)
 scripts/bluetooth-check.js Bluetooth diagnostics (npm run bluetooth:check)
 scripts/build-logo.js      regenerates the logos (add --png for 1024 px PNGs)
+scripts/build-site-assets.js  copies fonts, tab icon and a 512 px logo into site/
+scripts/capture-app-screenshots.js  phone screenshots for the site (needs a running server)
 branding/                  logo-rose / logo-spectrum as SVG + PNG (public/logo.svg is the tab icon)
 test/                      node:test suites (npm test), incl. a simulated Sony camera
 ```
+
+## Website
+
+The marketing site lives in `site/` and is served at `/` by the same server
+(the app is at `/app/`). It's a plain static folder, so it can also be
+hosted on its own, e.g. at bulb.ravgo.dev.
+
+- Refresh its assets after changing the logo: `node scripts/build-site-assets.js`
+- Refresh the phone screenshots (with `npm start` running in another window):
+  `node scripts/capture-app-screenshots.js`
+
+Note: the app at `/app/` needs the BulbRemote server running on the computer
+next to the camera — that server does the Bluetooth. A copy of `site/`
+hosted elsewhere will show the website, but its "Open in browser" link only
+works where the server runs. The App Store / Google Play buttons are
+"coming soon" placeholders; when the apps are published, replace them with
+Apple's and Google's official badge artwork, as their guidelines require.

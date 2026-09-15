@@ -12,6 +12,7 @@ import { SonyBleCameraClient } from '../server/ble/sonyBleCameraClient.js';
 import { FakeSonyBleCamera } from './fakeSonyBleCamera.js';
 
 const publicDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
+const siteDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'site');
 const TOKEN = 'a'.repeat(32);
 const SETTINGS = {
   bulbModeEnabled: false, exposureMinutes: 0, exposureSeconds: 1, gapSeconds: 30,
@@ -22,7 +23,7 @@ const quietLog = { error() {}, warn() {}, log() {} };
 async function startServer({ backend = 'mock', lan = false, camera = new MockCameraClient({ latencyMs: 1 }), discover } = {}) {
   const engine = new IntervalometerEngine(camera);
   const instance = createBulbRemoteServer({
-    camera, engine, publicDir, log: quietLog,
+    camera, engine, publicDir, siteDir, log: quietLog,
     config: { backend, lan, token: TOKEN },
     ...(discover ? { discover } : {}),
   });
@@ -54,8 +55,27 @@ let s;
 before(async () => { s = await startServer(); });
 after(async () => { await s.close(); });
 
-test('page opened on localhost has the token written in', async () => {
-  const res = await fetch(s.base + '/');
+test('website at /, app at /app/ (with /app redirecting)', async () => {
+  const site = await fetch(s.base + '/');
+  assert.equal(site.status, 200);
+  const siteHtml = await site.text();
+  assert.match(siteHtml, /href="\/?app\/"/, 'website links to the app');
+  assert.doesNotMatch(siteHtml, /bulbremote-token/, 'no token on the public website');
+
+  const redirect = await fetch(s.base + '/app', { redirect: 'manual' });
+  assert.equal(redirect.status, 302);
+  assert.equal(redirect.headers.get('location'), '/app/');
+  const withToken = await fetch(s.base + '/app?token=abc', { redirect: 'manual' });
+  assert.equal(withToken.headers.get('location'), '/app/?token=abc', 'phone links keep their token');
+  const app = await fetch(s.base + '/app/', { redirect: 'manual' });
+  assert.equal(app.status, 200, '/app/ itself must not redirect (Express treats /app and /app/ alike)');
+
+  assert.equal((await fetch(s.base + '/app/app.js')).status, 200);
+  assert.equal((await fetch(s.base + '/app/vendor/dm-sans/latin-400.css')).status, 200);
+});
+
+test('app page opened on localhost has the token written in', async () => {
+  const res = await fetch(s.base + '/app/');
   const html = await res.text();
   assert.equal(res.status, 200);
   assert.match(html, new RegExp(`<meta name="bulbremote-token" content="${TOKEN}"`));

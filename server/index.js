@@ -48,6 +48,7 @@ const { server } = createBulbRemoteServer({
   config,
   keepAwake,
   publicDir: path.join(rootDir, 'public'),
+  siteDir: path.join(rootDir, 'site'),
   // Bluetooth finds cameras by scanning; the network backends use SSDP.
   ...(typeof camera.discover === 'function' ? { discover: () => camera.discover() } : {}),
 });
@@ -113,13 +114,14 @@ server.on('error', (err) => {
 server.listen(config.port, config.host, () => {
   console.log(`BulbRemote running — backend: ${config.backend} (${camera.displayName})`);
   if (config.backend === 'bluetooth') console.log(`  Bulb style: ${config.bulbStyle} (--bulb-style=toggle|hold)`);
-  console.log(`  On this computer:  http://localhost:${config.port}`);
+  console.log(`  App:      http://localhost:${config.port}/app/`);
+  console.log(`  Website:  http://localhost:${config.port}/`);
   if (config.lan) {
     const addresses = Object.values(os.networkInterfaces()).flat()
       .filter((i) => i && i.family === 'IPv4' && !i.internal)
       .map((i) => i.address);
     console.log('  On your phone (same Wi-Fi) — open one of these links:');
-    for (const address of addresses) console.log(`    http://${address}:${config.port}/?token=${config.token}`);
+    for (const address of addresses) console.log(`    http://${address}:${config.port}/app/?token=${config.token}`);
     console.log('  Anyone with that link can control the camera. Delete .bulbremote-token to change it.');
     if (process.platform === 'win32') {
       console.log('  Windows may ask to allow Node.js through the firewall — allow it on Private networks.');

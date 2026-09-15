@@ -19,6 +19,7 @@ export function createBulbRemoteServer({
   engine,
   config,
   publicDir,
+  siteDir = null,
   keepAwake = null,
   discover = discoverCameras,
   log = console,
@@ -43,15 +44,27 @@ export function createBulbRemoteServer({
       next(err);
     }
   };
-  app.get(['/', '/index.html'], serveIndex);
-  app.use(express.static(publicDir, { index: false }));
+  // The app lives at /app/ (the website is at /). Its assets use relative
+  // paths, so /app needs the trailing slash.
+  // Express matches '/app' and '/app/' as the same route, so only redirect
+  // when the slash is really missing (and keep any ?token= query).
+  app.get('/app', (req, res, next) => {
+    const [pathname, query] = req.originalUrl.split('?');
+    if (pathname.endsWith('/')) return next();
+    res.redirect(302, `/app/${query ? `?${query}` : ''}`);
+  });
+  app.get(['/app/', '/app/index.html'], serveIndex);
+  app.use('/app', express.static(publicDir, { index: false }));
 
   // Fonts are served locally, not from Google: on the camera's own Wi-Fi
   // there's no internet, and the UI would fall back to system fonts.
   for (const pkg of ['dm-sans', 'space-mono']) {
     const dir = path.dirname(fileURLToPath(import.meta.resolve(`@fontsource/${pkg}/package.json`)));
-    app.use(`/vendor/${pkg}`, express.static(dir, { maxAge: '7d' }));
+    app.use(`/app/vendor/${pkg}`, express.static(dir, { maxAge: '7d' }));
   }
+
+  // The website (a self-contained static folder, also deployable on its own).
+  if (siteDir) app.use(express.static(siteDir));
 
   const api = express.Router();
   api.use(requireToken(config));
