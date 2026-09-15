@@ -58,6 +58,21 @@ test('exposureLimits: a7CR, 20 mm f/1.8 — the rules disagree a lot, NPF is str
   assert.equal(exposureLimits({ focalMm: 20, aperture: 1.8, sensor: sensorForModel('ILCE-7CR'), rule: 'rule500' }).seconds, 25);
 });
 
+test('matches independent sources: Michaud, Loef calculator, PhotoPills', () => {
+  const a7cr = { aperture: 1.8, pixelPitch: pixelPitchMicrons(sensorForModel('ILCE-7CR')), focalMm: 20 };
+  // Loef's open-source calculator shows 8.8 s (simplified) and 4.2 s (complete, k = 1).
+  close(npfSimpleSeconds(a7cr), 8.8, 0.05, 'Loef simplified');
+  close(npfCompleteSeconds({ ...a7cr, k: 1 }), 4.2, 0.05, 'Loef complete k=1');
+  // Michaud: the simplified rule is the complete rule at k = 2, δ = 0 (rounded constants).
+  close(npfCompleteSeconds({ ...a7cr, k: 2 }) / npfSimpleSeconds(a7cr), 0.955, 0.01, 'simplified ≈ complete k=2');
+
+  // PhotoPills (published screenshot): Nikon Z 6, 15 mm f/2.8, δ = 0 —
+  // "Default" 17.26 s, "Accurate" 8.63 s. Z 6: 35.9 mm / 6048 px.
+  const z6 = { aperture: 2.8, pixelPitch: (35.9 / 6048) * 1000, focalMm: 15 };
+  close(npfCompleteSeconds({ ...z6, k: 2 }), 17.26, 0.12, 'PhotoPills Default = k 2');
+  close(npfCompleteSeconds({ ...z6, k: 1 }), 8.63, 0.06, 'PhotoPills Accurate = k 1');
+});
+
 test('exposureLimits never recommends less than 1 s, and is null without equipment', () => {
   assert.equal(exposureLimits({ focalMm: 600, aperture: 1, sensor: sensorForModel('ILCE-7CR') }).seconds, 1);
   assert.equal(exposureLimits({ focalMm: 20, aperture: 1.8, sensor: null }).seconds, null);

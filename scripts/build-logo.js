@@ -154,20 +154,19 @@ function glints(count) {
   for (let i = 0; i < count; i++) {
     const x = rand() * SIZE;
     const y = rand() * SIZE;
-    // Follows the drawn highlight curve: ~x 160 mid-height, back to ~x 58 at the edges.
-    const curveX = 160 - 0.00124 * (y - 257) ** 2;
-    const nearHighlight = Math.exp(-(((x - curveX) / 70) ** 2));
-    const keep = 0.3 + 0.7 * nearHighlight;
+    // Brighter toward the light in the upper left, fading smoothly — no band.
+    const nearHighlight = Math.exp(-((Math.hypot(x - 40, y - 120) / 330) ** 2));
+    const keep = 0.35 + 0.65 * nearHighlight;
     if (rand() > keep) continue;
     const r = 0.22 + rand() * (0.32 + 0.35 * nearHighlight);
-    const o = (0.18 + rand() * 0.5) * (0.35 + 0.65 * nearHighlight);
+    const o = (0.14 + rand() * 0.42) * (0.3 + 0.55 * nearHighlight);
     dots.push(`<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${r.toFixed(2)}" fill-opacity="${o.toFixed(2)}"/>`);
   }
   return dots.join('');
 }
 
 function rose({ flake = true } = {}) {
-  const gradients = bladeGeometry.map((b, i) => bladeGradient(`b${i}`, b, '#3b282b', '#0c0708'));
+  const gradients = bladeGeometry.map((b, i) => bladeGradient(`b${i}`, b, '#1b1819', '#060505'));
   const blades = bladeGeometry.map((b, i) => `<path d="${b.d}" fill="url(#b${i})"/>`);
 
   return `${header('BulbRemote')}
@@ -201,17 +200,16 @@ function rose({ flake = true } = {}) {
 
     <!-- Raised rim around the lens: light upper left, dark lower right. -->
     <linearGradient id="rim" x1="0.15" y1="0.1" x2="0.85" y2="0.9">
-      <stop offset="0" stop-color="${ROSE.glint}"/>
-      <stop offset="0.35" stop-color="${ROSE.bright}"/>
-      <stop offset="0.65" stop-color="${ROSE.mid}"/>
-      <stop offset="1" stop-color="${ROSE.deepest}"/>
+      <stop offset="0" stop-color="#5a5355"/>
+      <stop offset="0.35" stop-color="#262223"/>
+      <stop offset="1" stop-color="#050404"/>
     </linearGradient>
     <linearGradient id="bladeEdge" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#6e5054"/>
-      <stop offset="1" stop-color="#241719"/>
+      <stop offset="0" stop-color="#333031"/>
+      <stop offset="1" stop-color="#121011"/>
     </linearGradient>
     <radialGradient id="glass" cx="0.32" cy="0.26" r="0.75">
-      <stop offset="0" stop-color="#ffffff" stop-opacity="0.13"/>
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.06"/>
       <stop offset="0.45" stop-color="#ffffff" stop-opacity="0"/>
     </radialGradient>
     <radialGradient id="pupil" cx="0.42" cy="0.38" r="0.7">
@@ -225,10 +223,8 @@ function rose({ flake = true } = {}) {
   <!-- Ground: satin metal with sheen, grain and flake glints -->
   <g clip-path="url(#tile)">
     <rect width="${SIZE}" height="${SIZE}" fill="url(#metal)"/>
-    <path d="M 40 -40 C 175 120, 175 380, 40 560 L -140 560 L -140 -40 Z" fill="url(#sheenBand)" filter="url(#soften)" opacity="1"/>
-    <path d="M 58 -30 C 196 130, 196 370, 58 545" fill="none" stroke="${ROSE.glint}" stroke-opacity="0.55" stroke-width="3" filter="url(#softEdge)"/>
-    <path d="M 64 -30 C 202 130, 202 370, 64 545" fill="none" stroke="${ROSE.deepest}" stroke-opacity="0.5" stroke-width="6" filter="url(#softEdge)"/>
-    <rect width="${SIZE}" height="${SIZE}" fill="#000" filter="url(#grain)" opacity="0.8"/>
+    <path d="M 40 -40 C 175 120, 175 380, 40 560 L -140 560 L -140 -40 Z" fill="url(#sheenBand)" filter="url(#soften)" opacity="0.5"/>
+    <rect width="${SIZE}" height="${SIZE}" fill="#000" filter="url(#grain)" opacity="0.6"/>
     ${flake ? `<g fill="${ROSE.glint}">${glints(14000)}</g>` : ''}
   </g>
   <rect x="1.5" y="1.5" width="${SIZE - 3}" height="${SIZE - 3}" rx="${RADIUS - 1.5}" fill="none" stroke="${ROSE.glint}" stroke-opacity="0.18" stroke-width="3"/>

@@ -118,11 +118,20 @@ const DEFAULT_PREFS = {
   focalMm: null,
   aperture: null,
   exposureRule: 'manual', // 'manual' | 'npf-complete' | 'npf-simple' | 'rule500'
-  declinationDeg: 0,
-  k: 1,
+  declinationDeg: 0, // 0 = worst case, what Michaud recommends when unsure
+  k: 2, // NPF tolerance: 1 pinpoint, 2 standard (PhotoPills' default), 3 relaxed
+  version: 2,
 };
 let prefs = { ...DEFAULT_PREFS };
-try { prefs = { ...DEFAULT_PREFS, ...JSON.parse(storage.get(PREFS_KEY)) }; } catch { /* defaults */ }
+try {
+  const saved = JSON.parse(storage.get(PREFS_KEY)) || {};
+  // v1 defaulted to k = 1 (half the exposure most apps show); nobody chose
+  // that deliberately, so move it to the standard tolerance.
+  const needsMigration = !saved.version;
+  if (needsMigration) saved.k = DEFAULT_PREFS.k;
+  prefs = { ...DEFAULT_PREFS, ...saved, version: DEFAULT_PREFS.version };
+  if (needsMigration) storage.set(PREFS_KEY, JSON.stringify(prefs));
+} catch { /* defaults */ }
 
 function savePrefs(patch) {
   prefs = { ...prefs, ...patch };
@@ -273,7 +282,8 @@ function updateExposureHint() {
   const npfWhole = Math.max(1, Math.floor(npf));
   const chosen = Number(exposureMinutes.value) * 60 + Number(exposureSeconds.value);
   const text = document.createElement('span');
-  text.textContent = `NPF ${fmtSeconds(npf)} · 500 rule ${fmtSeconds(limits.rule500)}`;
+  const sharpness = { 1: 'pinpoint', 2: 'standard', 3: 'relaxed' }[prefs.k] || `K ${prefs.k}`;
+  text.textContent = `NPF ${fmtSeconds(npf)} (${sharpness}) · 500 rule ${fmtSeconds(limits.rule500)}`;
   exposureHint.append(text);
   if (chosen > npfWhole) {
     const warn = document.createElement('span');
@@ -378,7 +388,10 @@ const focalInput = el('focalInput');
 const apertureInput = el('apertureInput');
 const exposureRuleSelect = el('exposureRuleSelect');
 const declinationInput = el('declinationInput');
+const declinationSelect = el('declinationSelect');
+const declinationCustomField = el('declinationCustomField');
 const kSelect = el('kSelect');
+const DECLINATION_PRESETS = ['0', '-29', '60'];
 const equipmentHint = el('equipmentHint');
 
 function renderSensorOptions() {
@@ -402,7 +415,11 @@ function fillSettings() {
   exposureRuleSelect.value = prefs.exposureRule;
   if (document.activeElement !== declinationInput) declinationInput.value = prefs.declinationDeg;
   kSelect.value = String(prefs.k);
+  const preset = DECLINATION_PRESETS.includes(String(prefs.declinationDeg)) && !prefs.declinationCustom;
+  declinationSelect.value = preset ? String(prefs.declinationDeg) : 'custom';
+  declinationCustomField.hidden = preset;
   const usesNpfComplete = prefs.exposureRule === 'manual' || prefs.exposureRule === 'npf-complete';
+  declinationSelect.disabled = !usesNpfComplete;
   declinationInput.disabled = !usesNpfComplete;
   kSelect.disabled = !usesNpfComplete;
   const sensor = currentSensor();
@@ -434,6 +451,11 @@ settingsModal.addEventListener('change', (event) => {
   else if (t === sensorSelect) savePrefs({ sensor: t.value });
   else if (t === exposureRuleSelect) savePrefs({ exposureRule: t.value });
   else if (t === kSelect) savePrefs({ k: Number(t.value) });
+  else if (t === declinationSelect) {
+    savePrefs(t.value === 'custom'
+      ? { declinationCustom: true }
+      : { declinationDeg: Number(t.value), declinationCustom: false });
+  }
   fillSettings();
   updateControls();
   saveSettings();

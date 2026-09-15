@@ -126,8 +126,11 @@ camera itself.
 - **Exposure for sharp stars** — *Manual* shows the NPF and 500-rule limits
   under the timer (with a warning past NPF and a one-tap "use N s"); *Auto*
   sets the exposure from the NPF rule (complete or simplified) or the 500
-  rule. The complete NPF rule also takes the declination you're aiming at
-  and whether slight trails are OK. Formulas: `public/astro.js`.
+  rule. Star sharpness defaults to *Standard* (NPF k = 2, PhotoPills'
+  default; *Pinpoint* k = 1 halves the time). "Where you're aiming" defaults
+  to *Not sure / wide field* (declination 0°, the worst case Michaud
+  recommends when unsure). Formulas and source checks: `public/astro.js`,
+  `test/astro.test.js`.
 
 ### How it works
 

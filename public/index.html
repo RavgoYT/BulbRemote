@@ -195,19 +195,29 @@
           </select>
         </label>
         <div class="field-grid" style="margin-top: 10px">
-          <label class="field">
-            <span>Declination (°)</span>
-            <input type="number" id="declinationInput" min="-85" max="85" step="1" inputmode="numeric" />
-          </label>
-          <label class="field">
-            <span>Star shape</span>
+          <label class="field full">
+            <span>Star sharpness</span>
             <select id="kSelect">
-              <option value="1">Pinpoint</option>
-              <option value="2">Slight trails OK</option>
+              <option value="1">Pinpoint — strictest, for viewing at 100 %</option>
+              <option value="2">Standard — same as PhotoPills' default</option>
+              <option value="3">Relaxed — slight trails you may notice</option>
             </select>
           </label>
+          <label class="field full">
+            <span>Where you're aiming</span>
+            <select id="declinationSelect">
+              <option value="0">Not sure / wide field — safest</option>
+              <option value="-29">Milky Way core, 35 mm or longer</option>
+              <option value="60">Around the pole star (north) or the south celestial pole</option>
+              <option value="custom">Custom declination…</option>
+            </select>
+          </label>
+          <label class="field full" id="declinationCustomField" hidden>
+            <span>Declination (°) — the lowest in your frame</span>
+            <input type="number" id="declinationInput" min="-85" max="85" step="1" inputmode="numeric" />
+          </label>
         </div>
-        <p class="hint">Declination and star shape apply to the complete NPF rule. 0° (the celestial equator) is the strictest; aiming nearer the pole allows longer exposures. The 500 rule is quick but lets stars trail on modern high-resolution sensors.</p>
+        <p class="hint">These refine the complete NPF rule (Frédéric Michaud). Stars near the celestial equator move fastest, so "not sure" assumes that worst case — with a wide lens your frame almost always reaches it. Longer lenses aimed higher can expose longer. The simplified NPF rule equals "Standard" at the worst case; the 500 rule lets stars trail on high-resolution sensors.</p>
       </section>
 
       <div class="modal-actions">
