@@ -11,7 +11,7 @@
 
 import { parseArgs } from 'node:util';
 import { WindowsBleTransport, ensureBridgeBuilt } from '../server/ble/windowsBleTransport.js';
-import { SonyBleCameraClient, BULB_STYLES } from '../server/ble/sonyBleCameraClient.js';
+import { SonyBleCameraClient, BULB_STYLES } from '../shared/sonyBleCameraClient.js';
 
 const { values } = parseArgs({
   options: {

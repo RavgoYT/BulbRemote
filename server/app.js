@@ -55,6 +55,9 @@ export function createBulbRemoteServer({
   });
   app.get(['/app/', '/app/index.html'], serveIndex);
   app.use('/app', express.static(publicDir, { index: false }));
+  // Engine + Sony Bluetooth code shared with the server, for the page's
+  // in-browser (Web Bluetooth) mode.
+  app.use('/app/shared', express.static(path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'shared')));
 
   // Fonts are served locally, not from Google: on the camera's own Wi-Fi
   // there's no internet, and the UI would fall back to system fonts.

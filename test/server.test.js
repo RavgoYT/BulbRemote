@@ -6,9 +6,9 @@ import { fileURLToPath } from 'node:url';
 import WebSocket from 'ws';
 
 import { createBulbRemoteServer } from '../server/app.js';
-import { IntervalometerEngine } from '../server/intervalometerEngine.js';
+import { IntervalometerEngine } from '../shared/intervalometerEngine.js';
 import { MockCameraClient } from '../server/mockCameraClient.js';
-import { SonyBleCameraClient } from '../server/ble/sonyBleCameraClient.js';
+import { SonyBleCameraClient } from '../shared/sonyBleCameraClient.js';
 import { FakeSonyBleCamera } from './fakeSonyBleCamera.js';
 
 const publicDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');

@@ -15,7 +15,9 @@
     "start:lan": "node server/index.js --lan",
     "dev": "node --watch server/index.js",
     "test": "node --test",
-    "bluetooth:check": "node scripts/bluetooth-check.js"
+    "bluetooth:check": "node scripts/bluetooth-check.js",
+    "build:site": "node scripts/build-site.js",
+    "preview:site": "node scripts/serve-static.js dist-site 8080"
   },
   "dependencies": {
     "@fontsource/dm-sans": "^5.3.0",

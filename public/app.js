@@ -1,4 +1,5 @@
 import { SENSORS, sensorForModel, pixelPitchMicrons, exposureLimits, RULES } from './astro.js';
+import { ServerBackend, BrowserBackend } from './backends.js';
 
 const el = (id) => document.getElementById(id);
 
@@ -40,10 +41,14 @@ const connectHint = el('connectHint');
 
 let isRunning = false;
 let connection = { state: 'disconnected' };
-let backend = 'mock';
+let backend = null; // ServerBackend or BrowserBackend, chosen at startup
 
 // How each backend finds the camera — drives the connect dialog's wording.
 const CONNECT_COPY = {
+  'web-bluetooth': {
+    hint: "On the camera: Network › Bluetooth › Bluetooth Function On and Bluetooth Rmt Ctrl On. Press Connect and pick the camera from your browser's list — the first time, confirm pairing if your device asks.",
+    browserPicker: true,
+  },
   bluetooth: {
     hint: 'On the camera: Network › Bluetooth › Bluetooth Function On and Bluetooth Rmt Ctrl On. The first time, also open Pairing. Leave the address empty to find the camera automatically.',
     placeholder: 'Bluetooth address (optional)',
@@ -61,7 +66,7 @@ const CONNECT_COPY = {
     found: (c) => `Found a camera at ${c.host}.`,
   },
 };
-const connectCopy = () => CONNECT_COPY[backend] || CONNECT_COPY.default;
+const connectCopy = () => CONNECT_COPY[backend?.kind] || CONNECT_COPY.default;
 
 // --- Access token ---
 // Opened on the server's own computer, the server writes the token into the
@@ -88,25 +93,6 @@ function showMessage(text, kind = 'error') {
   message.classList.toggle('error', kind === 'error');
 }
 
-/** fetch wrapper: adds the token, parses JSON, throws with the server's message. */
-async function api(path, { method = 'GET', body } = {}) {
-  let res;
-  try {
-    res = await fetch(path, {
-      method,
-      headers: {
-        'X-BulbRemote-Token': accessToken,
-        ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
-      },
-      body: body !== undefined ? JSON.stringify(body) : undefined,
-    });
-  } catch {
-    throw new Error('Cannot reach the BulbRemote server. Is it still running?');
-  }
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw Object.assign(new Error(data.error || data.message || `Request failed (${res.status})`), { data });
-  return data;
-}
 
 // --- Preferences (this device): theme, autofocus failure, equipment ---
 const PREFS_KEY = 'bulbremote:prefs';
@@ -371,10 +357,10 @@ shutterBtn.addEventListener('click', async () => {
   showMessage('');
   shutterBtn.disabled = true;
   try {
-    if (isRunning) await api('/api/stop', { method: 'POST' });
+    if (isRunning) await backend.stop();
     else {
       saveSettings();
-      await api('/api/start', { method: 'POST', body: currentSettings() });
+      await backend.start(currentSettings());
     }
   } catch (err) {
     showMessage(err.message);
@@ -552,14 +538,21 @@ function openModal() {
 
   const copy = connectCopy();
   connectHint.textContent = copy.hint;
+  // In the browser, the browser's own picker chooses the camera: no address, no search.
+  hostInput.hidden = Boolean(copy.browserPicker);
+  discoveryStatus.hidden = Boolean(copy.browserPicker);
+  if (copy.browserPicker) {
+    modalConnect.focus();
+    return;
+  }
   hostInput.placeholder = copy.placeholder;
   hostInput.setAttribute('inputmode', copy.inputmode);
   hostInput.focus();
 
   const run = ++discoveryRun;
   discoveryStatus.textContent = copy.searching;
-  api('/api/discover')
-    .then(({ found }) => {
+  backend.discover()
+    .then((found) => {
       if (run !== discoveryRun) return;
       if (found.length === 0) {
         discoveryStatus.textContent = copy.none;
@@ -594,7 +587,7 @@ modalConnect.addEventListener('click', async () => {
   closeModal();
   showMessage('');
   try {
-    await api('/api/connect', { method: 'POST', body: { host } });
+    await backend.connect({ host });
   } catch (err) {
     // A failed connection also arrives as a status update; only show
     // errors that didn't (validation, network).
@@ -605,45 +598,21 @@ modalConnect.addEventListener('click', async () => {
 modalDisconnect.addEventListener('click', async () => {
   closeModal();
   try {
-    await api('/api/disconnect', { method: 'POST' });
+    await backend.disconnect();
   } catch (err) {
     showMessage(err.message);
   }
 });
 
-// --- WebSocket: live state ---
-function connectWebSocket() {
-  const scheme = location.protocol === 'https:' ? 'wss' : 'ws';
-  const ws = new WebSocket(`${scheme}://${location.host}/ws?token=${encodeURIComponent(accessToken)}`);
-  let opened = false;
-
-  ws.onopen = () => {
-    opened = true;
-    if (message.dataset.kind === 'offline') {
-      showMessage('');
-      delete message.dataset.kind;
-    }
-  };
-
-  ws.onmessage = (event) => {
-    const { type, payload } = JSON.parse(event.data);
-    if (type === 'connectionStatus') applyConnectionStatus(payload);
-    if (type === 'sessionState') applySessionState(payload);
-  };
-
-  ws.onclose = async () => {
-    if (!opened) {
-      // Refused before opening: the server is down, or the token is wrong.
-      // Ask the API which, so the message is useful.
-      try {
-        await api('/api/state');
-      } catch (err) {
-        showMessage(err.message);
-        message.dataset.kind = 'offline';
-      }
-    }
-    setTimeout(connectWebSocket, 1000);
-  };
+// --- Live state: from the server, or from the engine running in this page ---
+function reportOffline(text) {
+  if (text) {
+    showMessage(text);
+    message.dataset.kind = 'offline';
+  } else if (message.dataset.kind === 'offline') {
+    showMessage('');
+    delete message.dataset.kind;
+  }
 }
 
 function applyConnectionStatus(status) {
@@ -676,6 +645,7 @@ function describeStop(state) {
     case 'cameraDisconnected': return [`Stopped after ${pictures}: the camera disconnected.`, 'error'];
     case 'userDisconnected': return [`Stopped after ${pictures}: camera disconnected from BulbRemote.`, 'error'];
     case 'serverShutdown': return [`Stopped after ${pictures}: the BulbRemote server shut down.`, 'error'];
+    case 'pageClosed': return [`Stopped after ${pictures}: the page was closed.`, 'error'];
     default:
       if (state.stopReason?.startsWith('error:')) return [state.stopReason.replace(/^error: /, ''), 'error'];
       return null;
@@ -720,5 +690,37 @@ function formatElapsed(seconds) {
 }
 
 updateControls();
-connectWebSocket();
-api('/api/state').then((s) => { backend = s.backend || backend; }).catch(() => {});
+
+/**
+ * Pick how this page drives the camera:
+ *   - served by the BulbRemote server (it writes a token into the page, or the
+ *     page was opened from a ?token= phone link) → the server does it;
+ *   - plain files (e.g. bulb.ravgo.dev/app) → Web Bluetooth in this page.
+ */
+async function startBackend() {
+  // A token only exists where a BulbRemote server issued one: written into the
+  // page, carried by a ?token= phone link, or remembered for this origin.
+  if (accessToken) {
+    backend = new ServerBackend({ token: accessToken, onConnection: applyConnectionStatus, onSession: applySessionState, onOffline: reportOffline });
+    await backend.init();
+    return;
+  }
+
+  if (await BrowserBackend.isSupported()) {
+    backend = new BrowserBackend({ onConnection: applyConnectionStatus, onSession: applySessionState, onNotice: (text) => showMessage(text, 'info') });
+    await backend.init();
+    return;
+  }
+
+  // No server and no Web Bluetooth (Safari, any iPhone browser, Firefox).
+  backend = null;
+  connectBtn.disabled = true;
+  shutterBtn.disabled = true;
+  statusLabel.textContent = 'No Bluetooth';
+  const iOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  showMessage(iOS
+    ? "iPhone and iPad browsers can't use Bluetooth, so BulbRemote can't reach your camera from here. The iOS app is coming — until then, use Chrome or Edge on a computer or Android phone."
+    : "This browser can't use Bluetooth. Open this page in Chrome or Edge on a computer or Android phone to control your camera.", 'error');
+}
+
+startBackend().catch((err) => showMessage(err.message));

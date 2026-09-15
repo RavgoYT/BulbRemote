@@ -309,3 +309,13 @@ hosted elsewhere will show the website, but its "Open in browser" link only
 works where the server runs. The App Store / Google Play buttons are
 "coming soon" placeholders; when the apps are published, replace them with
 Apple's and Google's official badge artwork, as their guidelines require.
+
+## In-browser mode (Web Bluetooth)
+
+The app also runs with no server at all: the page talks to the camera directly over Web Bluetooth.
+
+- `npm run build:site` builds `dist-site/` (website at `/`, app at `/app/`); `npm run preview:site` serves it on http://localhost:8080.
+- Works in Chrome or Edge on desktop and Android. Not on iOS (no browser there supports Web Bluetooth), Safari or Firefox.
+- Must be served over HTTPS (localhost is fine for testing).
+- Press Connect and pick the camera from the browser's list; the list only opens from a direct tap.
+- Keep the tab open and in front during a shoot — background tabs are throttled.

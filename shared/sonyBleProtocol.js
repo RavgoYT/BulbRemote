@@ -8,8 +8,11 @@
  *   copied), Basheertome/puckjs-sony-remote (MIT), and Greg Leeds'
  *   "Reverse Engineering Sony Camera Bluetooth" write-up.
  *
- * Pure data + parsing, no I/O, so it's fully unit-tested.
+ * Pure data + parsing, no I/O, so it's fully unit-tested. Runs in Node and
+ * the browser (no Buffer).
  */
+
+import { hexToBytes } from './bytes.js';
 
 export const SONY_COMPANY_ID = 0x012d;
 const CAMERA_DEVICE_TYPE = 0x0003;
@@ -48,7 +51,7 @@ export const StatusType = {
  * boolean } or null for anything unrecognised.
  */
 export function parseStatus(bytes) {
-  const b = Buffer.from(bytes);
+  const b = Uint8Array.from(bytes);
   if (b.length !== 3 || b[0] !== 0x02) return null;
   const active = (b[2] & 0x20) !== 0;
   switch (b[1]) {
@@ -76,14 +79,15 @@ export function parseStatus(bytes) {
 export function parseSonyAdvert(manufacturerData = []) {
   const entry = manufacturerData.find((m) => m.companyId === SONY_COMPANY_ID);
   if (!entry) return null;
-  const d = Buffer.from(entry.data, 'hex');
-  if (d.length < 2 || d.readUInt16LE(0) !== CAMERA_DEVICE_TYPE) return null;
+  const d = hexToBytes(entry.data);
+  const u16 = (i) => d[i] | (d[i + 1] << 8);
+  if (d.length < 2 || u16(0) !== CAMERA_DEVICE_TYPE) return null;
 
   const tagIndex = d.indexOf(0x22, 6);
   const mode = tagIndex >= 0 && tagIndex + 1 < d.length ? d[tagIndex + 1] : null;
   return {
     protocolVersion: d.length > 2 ? d[2] : null,
-    modelCode: d.length >= 6 ? d.readUInt16LE(4) : null,
+    modelCode: d.length >= 6 ? u16(4) : null,
     modeByte: mode,
     pairingSupported: mode !== null && (mode & 0x80) !== 0,
     pairingEnabled: mode !== null && (mode & 0x40) !== 0,

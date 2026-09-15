@@ -134,16 +134,92 @@ h1 {
 .meta { font-size: 9px; color: var(--text-3); margin: 22px 0 0; }
 
 .hero-shot, .night-shot { margin: 0; display: flex; justify-content: center; }
+/* Phone frame: a modern iPhone silhouette drawn in CSS — thin titanium-like
+   bezel, black border, Dynamic Island, status bar, side buttons and home
+   indicator. Proportions follow a 390 × 844 pt screen. The screenshot is the
+   app below the status bar (390 × 797). */
 .phone {
-  width: min(300px, 100%);
-  border-radius: 38px;
-  padding: 10px;
-  background: #0a0a0a;
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  box-shadow: 0 40px 120px rgba(0, 0, 0, 0.8);
+  --w: min(300px, 78vw);
+  position: relative;
+  width: var(--w);
+  font-size: calc(var(--w) / 39); /* 1em ≈ 10 pt of a 390 pt-wide screen */
+  padding: 1.2em; /* black border around the screen */
+  border-radius: 6.2em;
+  background: #050505;
+  box-shadow:
+    0 0 0 0.18em #2c2c2e,               /* titanium band */
+    0 0 0 0.3em #121214,
+    inset 0 0 0 0.08em rgba(255, 255, 255, 0.06),
+    0 40px 120px rgba(0, 0, 0, 0.8);
 }
-.phone img { display: block; width: 100%; height: auto; border-radius: 29px; }
-.phone.red { border-color: rgba(170, 20, 10, 0.18); }
+/* Side buttons: action + volume on the left, side button on the right. */
+.phone::before,
+.phone::after {
+  content: '';
+  position: absolute;
+  width: 0.35em;
+  border-radius: 0.2em;
+  background: #2c2c2e;
+}
+.phone::before {
+  left: -0.62em;
+  top: 18%;
+  height: 4.6em;
+  box-shadow: 0 6.6em 0 #2c2c2e, 0 12.6em 0 #2c2c2e;
+}
+.phone::after { right: -0.62em; top: 30%; height: 9em; }
+
+.screen {
+  position: relative;
+  overflow: hidden;
+  border-radius: 5em;
+  background: #161616;
+}
+.screen img { display: block; width: 100%; height: auto; }
+
+.status-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 4.7em; /* 47 pt */
+  padding: 0.7em 2.4em 0 3.3em;
+  background: #161616; /* matches the app's top bar */
+  color: #f5f5f7;
+  line-height: 1;
+}
+/* Sizes inside the bar are relative to the phone's em, so they scale with it. */
+.status-bar .clock { font: 500 1.65em/1 var(--sans); letter-spacing: -0.01em; }
+.status-bar .indicators { display: flex; align-items: center; gap: 0.5em; }
+.status-bar svg { width: auto; height: 1.1em; fill: currentColor; stroke: none; }
+.status-bar svg.battery { height: 1.2em; }
+.status-bar svg.battery rect:first-child { stroke: currentColor; fill: none; opacity: 0.45; }
+
+.island {
+  position: absolute;
+  top: 1.1em;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 12.4em;
+  height: 3.6em;
+  border-radius: 2em;
+  background: #000;
+}
+.home-indicator {
+  position: absolute;
+  left: 50%;
+  bottom: 0.8em;
+  transform: translateX(-50%);
+  width: 13.4em;
+  height: 0.5em;
+  border-radius: 1em;
+  background: rgba(255, 255, 255, 0.55);
+}
+
+/* Red night mode: everything red, status bar included. */
+.phone.red .screen,
+.phone.red .status-bar { background: #070000; }
+.phone.red .status-bar { color: #b3200f; }
+.phone.red .home-indicator { background: rgba(179, 32, 15, 0.55); }
 
 /* ── Sections ────────────────────────────────────────────────────────── */
 .section { padding: 40px 0; }

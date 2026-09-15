@@ -6,9 +6,9 @@ import { loadConfig } from './config.js';
 import { MockCameraClient } from './mockCameraClient.js';
 import { SonyCameraClient } from './sonyCameraClient.js';
 import { Gphoto2Client } from './gphoto2Client.js';
-import { SonyBleCameraClient } from './ble/sonyBleCameraClient.js';
+import { SonyBleCameraClient } from '../shared/sonyBleCameraClient.js';
 import { WindowsBleTransport } from './ble/windowsBleTransport.js';
-import { IntervalometerEngine } from './intervalometerEngine.js';
+import { IntervalometerEngine } from '../shared/intervalometerEngine.js';
 import { KeepAwake } from './keepAwake.js';
 import { createBulbRemoteServer } from './app.js';
 

@@ -4,8 +4,9 @@
 //   npm start                                   (in another window)
 //   node scripts/capture-app-screenshots.js [http://localhost:8787]
 //
-// Drives headless Chrome/Edge over the DevTools protocol: phone-sized
-// viewport, example lens settings, connects the server's camera, then saves
+// Drives headless Chrome/Edge over the DevTools protocol: an iPhone-width
+// viewport 797 px tall — an iPhone's 844 px screen minus the 47 px status bar
+// the website's phone frame draws above it — example lens settings, connects the server's camera, then saves
 // site/assets/app-dark.png and site/assets/app-red.png.
 //
 // With the mock backend the header would read "Mock camera"; the capture
@@ -118,7 +119,7 @@ try {
   const page = await session(await devtools());
   await page.send('Page.enable');
   await page.send('Runtime.enable');
-  await page.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+  await page.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 797, deviceScaleFactor: 2, mobile: true });
 
   await load(page, `${base}/app/`);
   // Connect the server's camera so the header shows a connected state.

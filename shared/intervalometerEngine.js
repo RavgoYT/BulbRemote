@@ -1,4 +1,4 @@
-import { EventEmitter } from 'node:events';
+import { Emitter } from './emitter.js';
 
 /**
  * Drives a shooting sequence: waits out the interval, opens/closes bulb (or
@@ -42,7 +42,7 @@ const CLOSE_BULB_ATTEMPTS = 3;
 const CLOSE_BULB_RETRY_MS = 500;
 const TICK_MS = 200;
 
-export class IntervalometerEngine extends EventEmitter {
+export class IntervalometerEngine extends Emitter {
   /**
    * @param camera  any backend implementing the shared interface
    * @param opts.secondMs  real milliseconds per "second" of settings — only

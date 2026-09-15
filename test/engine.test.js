@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { IntervalometerEngine, validateSettings } from '../server/intervalometerEngine.js';
+import { IntervalometerEngine, validateSettings } from '../shared/intervalometerEngine.js';
 import { MockCameraClient } from '../server/mockCameraClient.js';
 
 // One "second" of settings = SECOND real ms, so a 1 s interval runs in 50 ms.

@@ -1,9 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { parseStatus, parseSonyAdvert, Command, SONY_COMPANY_ID } from '../server/ble/sonyBleProtocol.js';
-import { SonyBleCameraClient, normalizeAddress } from '../server/ble/sonyBleCameraClient.js';
-import { IntervalometerEngine } from '../server/intervalometerEngine.js';
+import { parseStatus, parseSonyAdvert, Command, SONY_COMPANY_ID } from '../shared/sonyBleProtocol.js';
+import { SonyBleCameraClient, normalizeAddress } from '../shared/sonyBleCameraClient.js';
+import { IntervalometerEngine } from '../shared/intervalometerEngine.js';
 import { FakeSonyBleCamera } from './fakeSonyBleCamera.js';
 
 const quietLog = { warn() {}, error() {}, log() {} };

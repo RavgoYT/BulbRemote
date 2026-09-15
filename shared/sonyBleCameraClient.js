@@ -1,4 +1,5 @@
-import { EventEmitter } from 'node:events';
+import { Emitter } from './emitter.js';
+import { bytesToHex, hexToBytes } from './bytes.js';
 import {
   REMOTE_SERVICE, COMMAND_CHARACTERISTIC, STATUS_CHARACTERISTIC, Command, parseStatus, parseSonyAdvert,
 } from './sonyBleProtocol.js';
@@ -67,7 +68,7 @@ function focusNotLockedError(ms) {
  *     it never clicks again.
  * All writes go through one queue, so press/release pairs never interleave.
  */
-export class SonyBleCameraClient extends EventEmitter {
+export class SonyBleCameraClient extends Emitter {
   constructor({ transport, bulbStyle = 'toggle', timing = {}, log = console } = {}) {
     super();
     if (!transport) throw new Error('SonyBleCameraClient needs a transport');
@@ -128,7 +129,12 @@ export class SonyBleCameraClient extends EventEmitter {
     let name = null;
     if (host && !address) throw new Error('Enter the camera\'s Bluetooth address (12 hex digits), or leave it empty to search.');
 
-    if (!address) {
+    if (!address && typeof this.transport.chooseDevice === 'function') {
+      // Browsers can't scan in the background: the user picks from the browser's list.
+      const picked = await this.transport.chooseDevice();
+      address = picked.address;
+      name = picked.name;
+    } else if (!address) {
       const cameras = await this.discover();
       if (cameras.length === 0) {
         throw new Error('No Sony camera found over Bluetooth. On the camera turn on Bluetooth Function and Bluetooth Rmt Ctrl; the first time, also open the Pairing screen. Then try again.');
@@ -148,7 +154,9 @@ export class SonyBleCameraClient extends EventEmitter {
         await this.transport.subscribe(REMOTE_SERVICE, STATUS_CHARACTERISTIC);
         break;
       } catch (err) {
-        const transient = /unreachable|not connected|timed out/i.test(err.message);
+        // Windows: "Unreachable"; Web Bluetooth: "GATT Server is disconnected" /
+        // "GATT operation failed for unknown reason" on a first attempt.
+        const transient = /unreachable|not connected|disconnected|timed out|unknown reason/i.test(err.message);
         if (!transient || attempt >= this.timing.connectAttempts) throw err;
         this._trace(`connect attempt ${attempt} failed (${err.message}) — retrying`);
         await wait(this.timing.connectRetryMs);
@@ -400,7 +408,7 @@ export class SonyBleCameraClient extends EventEmitter {
     // vs ~100 ms after); capping samples keeps it from shortening the first
     // exposure.
     this.writeLatencyMs = this.writeLatencyMs * 0.7 + Math.min(took, 250) * 0.3;
-    this._trace(`→ ${COMMAND_NAMES[Buffer.from(bytes).toString('hex')] || Buffer.from(bytes).toString('hex')} (${took} ms)`);
+    this._trace(`→ ${COMMAND_NAMES[bytesToHex(bytes)] || bytesToHex(bytes)} (${took} ms)`);
     if (this.timing.interCommandMs) await wait(this.timing.interCommandMs);
   }
 
@@ -450,7 +458,7 @@ export class SonyBleCameraClient extends EventEmitter {
   }
 
   _onNotify({ data }) {
-    const change = parseStatus(Buffer.from(data, 'hex'));
+    const change = parseStatus(hexToBytes(data));
     this._trace(`← camera ${change ? JSON.stringify(change) : `unrecognised ${data}`}`);
     if (!change) return;
     // Verified on an a7CR: in BULB the camera reports "shutter closed" only

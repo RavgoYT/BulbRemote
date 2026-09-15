@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events';
-import { SONY_COMPANY_ID, REMOTE_SERVICE, COMMAND_CHARACTERISTIC, STATUS_CHARACTERISTIC } from '../server/ble/sonyBleProtocol.js';
+import { SONY_COMPANY_ID, REMOTE_SERVICE, COMMAND_CHARACTERISTIC, STATUS_CHARACTERISTIC } from '../shared/sonyBleProtocol.js';
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const hex = (bytes) => Buffer.from(bytes).toString('hex');
