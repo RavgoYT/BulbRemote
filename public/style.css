@@ -394,7 +394,28 @@ input::placeholder { color: var(--text-3); opacity: 1; }
   width: min(420px, 100%);
   max-height: calc(100dvh - 40px);
   overflow-y: auto;
+  overscroll-behavior: contain;
 }
+/* Thin themed scrollbar that sits inside the rounded corners. Chrome and Edge
+   drop the ::-webkit-scrollbar styling below (and draw arrows) as soon as
+   scrollbar-width is set, so the standard properties are only for browsers
+   without it (Firefox). */
+@supports not selector(::-webkit-scrollbar) {
+  .modal.settings {
+    scrollbar-width: thin;
+    scrollbar-color: var(--border-hover) transparent;
+  }
+}
+.modal.settings::-webkit-scrollbar { width: 10px; }
+.modal.settings::-webkit-scrollbar-track { background: transparent; margin: 18px 0; }
+.modal.settings::-webkit-scrollbar-thumb {
+  background: var(--border-hover);
+  border-radius: 999px;
+  border: 3px solid transparent; /* inset the thumb so it floats off the edge */
+  background-clip: padding-box;
+}
+.modal.settings::-webkit-scrollbar-thumb:hover { background-color: var(--text-3); }
+.modal.settings::-webkit-scrollbar-button { display: none; height: 0; }
 .settings-section { padding: 14px 0; border-top: 1px solid var(--border); }
 .settings-section:first-of-type { border-top: none; padding-top: 4px; }
 .settings-section h3 {

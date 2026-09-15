@@ -42,11 +42,22 @@
       <stop offset="0" stop-color="#ffffff" stop-opacity="0.06"/>
       <stop offset="0.45" stop-color="#ffffff" stop-opacity="0"/>
     </radialGradient>
-    <radialGradient id="pupil" cx="0.42" cy="0.38" r="0.7">
+    <!-- The opening reads as the front element of a lens: a bright dome
+         highlight in the upper left falling off through pale blue into deep
+         violet-blue at the lower right, like coated glass catching light. -->
+    <radialGradient id="pupil" gradientUnits="userSpaceOnUse" cx="234" cy="232" r="83.7" fx="228" fy="226">
       <stop offset="0" stop-color="#ffffff"/>
-      <stop offset="0.75" stop-color="#f8f0f1"/>
-      <stop offset="1" stop-color="#e8d9db"/>
+      <stop offset="0.18" stop-color="#f4f6ff"/>
+      <stop offset="0.42" stop-color="#c3cdf6"/>
+      <stop offset="0.68" stop-color="#6f78c9"/>
+      <stop offset="0.88" stop-color="#2d2f6b"/>
+      <stop offset="1" stop-color="#15153a"/>
     </radialGradient>
+    <radialGradient id="domeRim" gradientUnits="userSpaceOnUse" cx="256" cy="256" r="54">
+      <stop offset="0.72" stop-color="#0b0b24" stop-opacity="0"/>
+      <stop offset="1" stop-color="#0b0b24" stop-opacity="0.55"/>
+    </radialGradient>
+    <clipPath id="opening"><path d="M 248.48 202.53 L 298.55 222.75 L 306.07 276.23 L 263.52 309.47 L 213.45 289.25 L 205.93 235.77 Z"/></clipPath>
     <linearGradient id="b0" gradientUnits="userSpaceOnUse" x1="375.1" y1="342.6" x2="298.6" y2="222.8"><stop offset="0" stop-color="#1b1819"/><stop offset="1" stop-color="#060505"/></linearGradient>
     <linearGradient id="b1" gradientUnits="userSpaceOnUse" x1="240.5" y1="402.4" x2="306.1" y2="276.2"><stop offset="0" stop-color="#1b1819"/><stop offset="1" stop-color="#060505"/></linearGradient>
     <linearGradient id="b2" gradientUnits="userSpaceOnUse" x1="121.5" y1="315.8" x2="263.5" y2="309.5"><stop offset="0" stop-color="#1b1819"/><stop offset="1" stop-color="#060505"/></linearGradient>
@@ -76,7 +87,12 @@
     <path d="M 205.93 235.77 L 186.94 100.66 A 170 170 0 0 1 356.00 118.52 Z" fill="url(#b4)"/>
     <path d="M 248.48 202.53 L 356.00 118.52 A 170 170 0 0 1 425.06 273.87 Z" fill="url(#b5)"/>
   </g>
-  <path d="M 248.48 202.53 L 298.55 222.75 L 306.07 276.23 L 263.52 309.47 L 213.45 289.25 L 205.93 235.77 Z" fill="url(#pupil)" stroke="#080405" stroke-width="5" stroke-linejoin="round"/>
+  <path d="M 248.48 202.53 L 298.55 222.75 L 306.07 276.23 L 263.52 309.47 L 213.45 289.25 L 205.93 235.77 Z" fill="url(#pupil)"/>
+  <g clip-path="url(#opening)">
+    <circle cx="256" cy="256" r="54" fill="url(#domeRim)"/>
+    <ellipse cx="238" cy="234" rx="18.360000000000003" ry="11.88" transform="rotate(-35 238 234)" fill="#ffffff" opacity="0.75" filter="url(#softEdge)"/>
+  </g>
+  <path d="M 248.48 202.53 L 298.55 222.75 L 306.07 276.23 L 263.52 309.47 L 213.45 289.25 L 205.93 235.77 Z" fill="none" stroke="#080405" stroke-width="5" stroke-linejoin="round"/>
   <circle cx="256" cy="256" r="185" fill="url(#glass)"/>
   <circle cx="256" cy="256" r="185" fill="none" stroke="#ffffff" stroke-opacity="0.07" stroke-width="2"/>
 </svg>

@@ -441,14 +441,58 @@ function fillSettings() {
     : `Connect the camera (or pick it above) so the sensor is known. ${notSent}`;
 }
 
-function openSettings() {
-  fillSettings();
-  settingsModal.classList.add('open');
-  settingsModal.querySelector('input[name="theme"]:checked')?.focus();
+const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+const settingsPanel = settingsModal.querySelector('.modal');
+let settingsAnimation = null;
+
+/** Transform that shrinks the panel onto the gear button. */
+function collapsedOntoButton() {
+  const from = settingsBtn.getBoundingClientRect();
+  const to = settingsPanel.getBoundingClientRect();
+  const dx = from.left + from.width / 2 - (to.left + to.width / 2);
+  const dy = from.top + from.height / 2 - (to.top + to.height / 2);
+  const scale = Math.max(from.width / to.width, 0.06);
+  return `translate(${dx}px, ${dy}px) scale(${scale})`;
 }
 
-function closeSettings() {
+function animateSettings(opening) {
+  settingsAnimation?.cancel();
+  if (reduceMotion.matches) return null;
+  const closed = { transform: collapsedOntoButton(), opacity: 0, borderRadius: '40px' };
+  const open = { transform: 'none', opacity: 1, borderRadius: '18px' };
+  const easing = opening ? 'cubic-bezier(0.2, 0.9, 0.25, 1.05)' : 'cubic-bezier(0.4, 0, 0.9, 0.4)';
+  const duration = opening ? 320 : 200;
+  settingsModal.animate([{ backgroundColor: 'rgba(0,0,0,0)' }, { backgroundColor: 'rgba(0,0,0,0.6)' }], {
+    duration, easing: 'ease-out', direction: opening ? 'normal' : 'reverse', fill: 'both',
+  });
+  settingsAnimation = settingsPanel.animate(opening ? [closed, open] : [open, closed], { duration, easing, fill: 'both' });
+  return settingsAnimation;
+}
+
+function openSettings() {
+  if (settingsModal.classList.contains('open') && !settingsModal.dataset.closing) return;
+  delete settingsModal.dataset.closing;
+  fillSettings();
+  settingsModal.classList.add('open');
+  settingsPanel.scrollTop = 0;
+  animateSettings(true);
+  settingsModal.querySelector('input[name="theme"]:checked')?.focus({ preventScroll: true });
+}
+
+async function closeSettings() {
+  if (!settingsModal.classList.contains('open') || settingsModal.dataset.closing) return;
+  settingsModal.dataset.closing = '1';
+  const animation = animateSettings(false);
+  try {
+    await animation?.finished;
+  } catch {
+    return; // cancelled because it was reopened mid-close
+  }
+  if (!settingsModal.dataset.closing) return;
+  delete settingsModal.dataset.closing;
   settingsModal.classList.remove('open');
+  settingsModal.getAnimations().forEach((a) => a.cancel());
+  settingsPanel.getAnimations().forEach((a) => a.cancel());
   settingsBtn.focus();
 }
 

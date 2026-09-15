@@ -212,11 +212,22 @@ function rose({ flake = true } = {}) {
       <stop offset="0" stop-color="#ffffff" stop-opacity="0.06"/>
       <stop offset="0.45" stop-color="#ffffff" stop-opacity="0"/>
     </radialGradient>
-    <radialGradient id="pupil" cx="0.42" cy="0.38" r="0.7">
+    <!-- The opening reads as the front element of a lens: a bright dome
+         highlight in the upper left falling off through pale blue into deep
+         violet-blue at the lower right, like coated glass catching light. -->
+    <radialGradient id="pupil" gradientUnits="userSpaceOnUse" cx="${C - 22}" cy="${C - 24}" r="${OPEN * 1.55}" fx="${C - 28}" fy="${C - 30}">
       <stop offset="0" stop-color="#ffffff"/>
-      <stop offset="0.75" stop-color="#f8f0f1"/>
-      <stop offset="1" stop-color="#e8d9db"/>
+      <stop offset="0.18" stop-color="#f4f6ff"/>
+      <stop offset="0.42" stop-color="#c3cdf6"/>
+      <stop offset="0.68" stop-color="#6f78c9"/>
+      <stop offset="0.88" stop-color="#2d2f6b"/>
+      <stop offset="1" stop-color="#15153a"/>
     </radialGradient>
+    <radialGradient id="domeRim" gradientUnits="userSpaceOnUse" cx="${C}" cy="${C}" r="${OPEN}">
+      <stop offset="0.72" stop-color="#0b0b24" stop-opacity="0"/>
+      <stop offset="1" stop-color="#0b0b24" stop-opacity="0.55"/>
+    </radialGradient>
+    <clipPath id="opening"><path d="${hexagon}"/></clipPath>
     ${gradients.join('\n    ')}
   </defs>
 
@@ -236,7 +247,12 @@ function rose({ flake = true } = {}) {
   <g stroke="url(#bladeEdge)" stroke-width="3.5" stroke-linejoin="round">
     ${blades.join('\n    ')}
   </g>
-  <path d="${hexagon}" fill="url(#pupil)" stroke="#080405" stroke-width="5" stroke-linejoin="round"/>
+  <path d="${hexagon}" fill="url(#pupil)"/>
+  <g clip-path="url(#opening)">
+    <circle cx="${C}" cy="${C}" r="${OPEN}" fill="url(#domeRim)"/>
+    <ellipse cx="${C - 18}" cy="${C - 22}" rx="${OPEN * 0.34}" ry="${OPEN * 0.22}" transform="rotate(-35 ${C - 18} ${C - 22})" fill="#ffffff" opacity="0.75" filter="url(#softEdge)"/>
+  </g>
+  <path d="${hexagon}" fill="none" stroke="#080405" stroke-width="5" stroke-linejoin="round"/>
   <circle cx="${C}" cy="${C}" r="${RING + 15}" fill="url(#glass)"/>
   <circle cx="${C}" cy="${C}" r="${RING + 15}" fill="none" stroke="#ffffff" stroke-opacity="0.07" stroke-width="2"/>
 </svg>
