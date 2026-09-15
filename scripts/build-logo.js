@@ -1,6 +1,7 @@
 // Generates the BulbRemote logos — a six-blade leaf aperture in two finishes.
 //
-//   node scripts/build-logo.js            writes branding/*.svg and public/logo.svg (tab icon)
+//   node scripts/build-logo.js            writes branding/*.svg, public/logo.svg (app icon)
+//                                         and public/favicon.svg (simplified browser-tab icon)
 //   node scripts/build-logo.js --png      also exports 1024 px PNGs (needs Edge or Chrome)
 //
 // Variants:
@@ -66,6 +67,30 @@ const bladeGeometry = Array.from({ length: BLADES }, (_, i) => {
 });
 
 const hexagon = `M ${vertices.map(fmt).join(' L ')} Z`;
+
+/** Iris geometry for any ring/opening size and blade count (the favicon uses a bolder one). */
+function iris({ ring, open, blades, twist = TWIST }) {
+  const vs = Array.from({ length: blades }, (_, k) => pt(-90 + twist + (360 / blades) * k, open));
+  const toRing = (from, to) => {
+    const dx = to[0] - from[0];
+    const dy = to[1] - from[1];
+    const len = Math.hypot(dx, dy);
+    const ux = dx / len;
+    const uy = dy / len;
+    const ox = to[0] - C;
+    const oy = to[1] - C;
+    const b = ox * ux + oy * uy;
+    const s = -b + Math.sqrt(b * b - (ox * ox + oy * oy - ring * ring));
+    return [to[0] + s * ux, to[1] + s * uy];
+  };
+  const ends = vs.map((v, i) => toRing(v, vs[(i + 1) % blades]));
+  return {
+    // Each blade: from an opening corner out along its edge to the ring, round
+    // the ring, and back in along the next edge — the same tiling as the logo.
+    blades: vs.map((v, i) => `M ${fmt(vs[(i + 1) % blades])} L ${fmt(ends[i])} A ${ring} ${ring} 0 0 1 ${fmt(ends[(i + 1) % blades])} Z`),
+    opening: `M ${vs.map(fmt).join(' L ')} Z`,
+  };
+}
 
 function mix(hex, withHex, t) {
   const a = hex.match(/\w\w/g).map((h) => parseInt(h, 16));
@@ -259,7 +284,33 @@ function rose({ flake = true } = {}) {
 `;
 }
 
+// ── Browser-tab icon ────────────────────────────────────────────────────────
+// Tabs show 16–32 px, where gradients, flake and thin lines turn to mud.
+// Same idea reduced to solid shapes: rose tile, a six-blade pinwheel in two
+// alternating near-blacks (reads at 16 px, where lines vanish), and a simple
+// glowing opening. No filters.
+function favicon() {
+  const g = iris({ ring: 204, open: 82, blades: 6, twist: -10 }); // even count so the two tones alternate
+  const tones = ['#0b0808', '#3a3033'];
+  const blades = g.blades.map((d, i) => `<path d="${d}" fill="${tones[i % 2]}"/>`);
+  return `${header('BulbRemote')}
+  <defs>
+    <radialGradient id="glow" gradientUnits="userSpaceOnUse" cx="${C - 26}" cy="${C - 30}" r="130">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="0.45" stop-color="#c9d2f7"/>
+      <stop offset="1" stop-color="#4a52a8"/>
+    </radialGradient>
+  </defs>
+  <rect width="${SIZE}" height="${SIZE}" rx="${RADIUS}" fill="${ROSE.rose}"/>
+  <circle cx="${C}" cy="${C}" r="210" fill="#0b0808"/>
+  ${blades.join('\n  ')}
+  <path d="${g.opening}" fill="url(#glow)" stroke="#0b0808" stroke-width="12" stroke-linejoin="round"/>
+</svg>
+`;
+}
+
 // ── Output ──────────────────────────────────────────────────────────────────
+
 const VARIANTS = { spectrum, rose };
 const brandingDir = path.join(root, 'branding');
 fs.mkdirSync(brandingDir, { recursive: true });
@@ -274,6 +325,11 @@ for (const [name, build] of Object.entries(VARIANTS)) {
 const appIcon = APP_VARIANT === 'rose' ? rose({ flake: false }) : VARIANTS[APP_VARIANT]();
 fs.writeFileSync(path.join(root, 'public', 'logo.svg'), appIcon);
 console.log(`wrote public/logo.svg (${APP_VARIANT}, ${Math.round(appIcon.length / 1024)} KB)`);
+
+const tabIcon = favicon();
+fs.writeFileSync(path.join(root, 'public', 'favicon.svg'), tabIcon);
+fs.writeFileSync(path.join(brandingDir, 'favicon.svg'), tabIcon);
+console.log(`wrote public/favicon.svg (browser tab, ${Math.round(tabIcon.length / 1024)} KB)`);
 
 if (process.argv.includes('--png')) {
   // Chrome first: Edge can return before it has finished writing the file.
