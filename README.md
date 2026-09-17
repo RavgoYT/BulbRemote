@@ -242,8 +242,7 @@ it's corporate-customers-only. The realistic paths to real opcodes are:
 - Sony's **Camera Remote SDK** (a separate, downloadable C++ SDK) — check
   whether it lists the a7CR and whether individual downloads are allowed.
 - Packet-capturing Sony's own software talking to the camera **from this
-  computer** (Wireshark sees the computer's own traffic; see
-  `NEEDED_FROM_YOU.md`).
+  computer** (Wireshark sees the computer's own traffic).
 - Cross-referencing `github.com/gphoto/libgphoto2` (camlibs/ptp2, search
   "sony"), `github.com/pixeltris/SonyAlphaUSB`.
 
@@ -319,3 +318,10 @@ The app also runs with no server at all: the page talks to the camera directly o
 - Must be served over HTTPS (localhost is fine for testing).
 - Press Connect and pick the camera from the browser's list; the list only opens from a direct tap.
 - Keep the tab open and in front during a shoot — background tabs are throttled.
+
+### Hosting on GitHub Pages
+
+`.github/workflows/pages.yml` runs the tests, builds `dist-site/` and publishes it
+on every push to `main`. In the repository settings, set Pages → Source to
+**GitHub Actions**. `site/CNAME` points the site at `bulb.ravgo.dev`, which needs a
+DNS CNAME record for `bulb` → `ravgoyt.github.io`.
