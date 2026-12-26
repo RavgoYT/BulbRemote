@@ -1,5 +1,5 @@
 import { SENSORS, sensorForModel, pixelPitchMicrons, exposureLimits, RULES } from './astro.js';
-import { ServerBackend, BrowserBackend } from './backends.js';
+import { ServerBackend, BrowserBackend, NativeBackend } from './backends.js';
 
 const el = (id) => document.getElementById(id);
 
@@ -41,13 +41,17 @@ const connectHint = el('connectHint');
 
 let isRunning = false;
 let connection = { state: 'disconnected' };
-let backend = null; // ServerBackend or BrowserBackend, chosen at startup
+let backend = null; // ServerBackend, BrowserBackend or NativeBackend, chosen at startup
 
 // How each backend finds the camera — drives the connect dialog's wording.
 const CONNECT_COPY = {
   'web-bluetooth': {
     hint: "On the camera: Network › Bluetooth › Bluetooth Function On and Bluetooth Rmt Ctrl On. Press Connect and pick the camera from your browser's list — the first time, confirm pairing if your device asks.",
-    browserPicker: true,
+    picksCamera: true,
+  },
+  'native-bluetooth': {
+    hint: 'On the camera: Network › Bluetooth › Bluetooth Function On and Bluetooth Rmt Ctrl On. The first time, also open Pairing. Press Connect to find the camera, and tap Pair if your iPhone asks. During a shoot, keep BulbRemote open and the iPhone unlocked.',
+    picksCamera: true,
   },
   bluetooth: {
     hint: 'On the camera: Network › Bluetooth › Bluetooth Function On and Bluetooth Rmt Ctrl On. The first time, also open Pairing. Leave the address empty to find the camera automatically.',
@@ -538,10 +542,10 @@ function openModal() {
 
   const copy = connectCopy();
   connectHint.textContent = copy.hint;
-  // In the browser, the browser's own picker chooses the camera: no address, no search.
-  hostInput.hidden = Boolean(copy.browserPicker);
-  discoveryStatus.hidden = Boolean(copy.browserPicker);
-  if (copy.browserPicker) {
+  // Connect itself finds the camera (the browser's picker, or a search in the iOS app): no address needed.
+  hostInput.hidden = Boolean(copy.picksCamera);
+  discoveryStatus.hidden = Boolean(copy.picksCamera);
+  if (copy.picksCamera) {
     modalConnect.focus();
     return;
   }
@@ -695,6 +699,7 @@ updateControls();
  * Pick how this page drives the camera:
  *   - served by the BulbRemote server (it writes a token into the page, or the
  *     page was opened from a ?token= phone link) → the server does it;
+ *   - inside the iOS app → the phone's own Bluetooth;
  *   - plain files (e.g. bulb.ravgo.dev/app) → Web Bluetooth in this page.
  */
 async function startBackend() {
@@ -706,8 +711,9 @@ async function startBackend() {
     return;
   }
 
-  if (await BrowserBackend.isSupported()) {
-    backend = new BrowserBackend({ onConnection: applyConnectionStatus, onSession: applySessionState, onNotice: (text) => showMessage(text, 'info') });
+  const InPageBackend = NativeBackend.isSupported() ? NativeBackend : BrowserBackend;
+  if (await InPageBackend.isSupported()) {
+    backend = new InPageBackend({ onConnection: applyConnectionStatus, onSession: applySessionState, onNotice: (text) => showMessage(text, 'info') });
     await backend.init();
     return;
   }

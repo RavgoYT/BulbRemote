@@ -1,12 +1,14 @@
-// Two ways the app page can drive a camera, behind one interface:
+// Three ways the app page can drive a camera, behind one interface:
 //
 //   ServerBackend   the BulbRemote server on this computer does the work
 //                   (HTTP + WebSocket). Used when the page is served by it.
 //   BrowserBackend  everything runs in the page over Web Bluetooth — no
 //                   server. Used when the app is hosted as plain files
 //                   (e.g. bulb.ravgo.dev/app) in Chrome or Edge.
+//   NativeBackend   the same, over the phone's own Bluetooth. Used inside the
+//                   iOS app (ios-app/).
 //
-// Both expose: kind, init(), connect({ host }), disconnect(), discover(),
+// All expose: kind, init(), connect({ host }), disconnect(), discover(),
 // start(settings), stop(), and call onConnection(status) / onSession(state)
 // with the same shapes the server's WebSocket sends.
 
@@ -74,6 +76,8 @@ export class ServerBackend {
 
 export class BrowserBackend {
   kind = 'web-bluetooth';
+  connectingMessage = 'Pick your camera in the browser’s list.';
+  backgroundNotice = 'Keep this tab open and in front during a shoot — browsers slow background tabs, which can lengthen exposures.';
 
   constructor({ onConnection, onSession, onNotice }) {
     this.onConnection = onConnection;
@@ -95,18 +99,18 @@ export class BrowserBackend {
 
   async init() {
     // Loaded on demand: server-backed pages never need this code.
-    const [{ WebBluetoothTransport }, { SonyBleCameraClient }, { IntervalometerEngine }] = await Promise.all([
-      import('./shared/webBluetoothTransport.js'),
+    const [transport, { SonyBleCameraClient }, { IntervalometerEngine }] = await Promise.all([
+      this._createTransport(),
       import('./shared/sonyBleCameraClient.js'),
       import('./shared/intervalometerEngine.js'),
     ]);
-    this.transport = new WebBluetoothTransport({ bluetooth: navigator.bluetooth });
+    this.transport = transport;
     this.camera = new SonyBleCameraClient({ transport: this.transport, bulbStyle: 'toggle' });
     this.engine = new IntervalometerEngine(this.camera);
 
     this.engine.on('update', (state) => {
       this.onSession(state);
-      this.#keepAwake(state.runState === 'running');
+      this._keepAwake(state.runState === 'running');
       if (state.stopReason === 'cameraDisconnected' && this.status.state === 'connected') {
         this.#setStatus({ state: 'disconnected', message: 'The camera stopped responding.' });
       }
@@ -121,9 +125,9 @@ export class BrowserBackend {
       if (document.hidden) {
         this.hiddenDuringRun = true;
       } else {
-        this.#keepAwake(true); // wake locks are released while hidden
+        this._keepAwake(true); // wake locks are released while hidden
         if (this.hiddenDuringRun) {
-          this.onNotice('Keep this tab open and in front during a shoot — browsers slow background tabs, which can lengthen exposures.');
+          this.onNotice(this.backgroundNotice);
           this.hiddenDuringRun = false;
         }
       }
@@ -142,7 +146,12 @@ export class BrowserBackend {
     this.onConnection(status);
   }
 
-  async #keepAwake(on) {
+  async _createTransport() {
+    const { WebBluetoothTransport } = await import('./shared/webBluetoothTransport.js');
+    return new WebBluetoothTransport({ bluetooth: navigator.bluetooth });
+  }
+
+  async _keepAwake(on) {
     try {
       if (on && !this.wakeLock && 'wakeLock' in navigator && !document.hidden) {
         this.wakeLock = await navigator.wakeLock.request('screen');
@@ -157,7 +166,7 @@ export class BrowserBackend {
   // Must run straight from a click: the browser's device picker needs user activation.
   async connect() {
     if (this.engine.isRunning) throw new Error('Stop the shoot before reconnecting.');
-    this.#setStatus({ state: 'connecting', message: 'Pick your camera in the browser’s list.' });
+    this.#setStatus({ state: 'connecting', message: this.connectingMessage });
     try {
       // No awaits before the picker opens: browsers only allow it right after a click.
       if (this.camera.isReachable()) await this.camera.disconnect().catch(() => {});
@@ -193,5 +202,36 @@ export class BrowserBackend {
   async stop() {
     await this.engine.stop('userRequested');
     return { ok: true };
+  }
+}
+
+/** Inside the iOS app: the same in-page engine, over the phone's own Bluetooth. */
+export class NativeBackend extends BrowserBackend {
+  kind = 'native-bluetooth';
+  connectingMessage = 'Searching for your camera… If your iPhone asks to pair, tap Pair.';
+  backgroundNotice = 'Keep BulbRemote open and in front during a shoot — iOS pauses apps in the background, which can lengthen exposures.';
+  awake = false;
+
+  static isSupported() {
+    return Boolean(globalThis.Capacitor?.isNativePlatform?.());
+  }
+
+  async _createTransport() {
+    // native.js is bundled by ios-app/build-web.js and only exists in the app.
+    const [{ NativeBluetoothTransport }, native] = await Promise.all([
+      import('./shared/nativeBluetoothTransport.js'),
+      import('./native/native.js'),
+    ]);
+    this.native = native;
+    native.matchStatusBarToTheme();
+    return new NativeBluetoothTransport({ ble: native.BleClient });
+  }
+
+  async _keepAwake(on) {
+    if (on === this.awake) return; // called several times a second during a shoot
+    this.awake = on;
+    try {
+      await (on ? this.native.KeepAwake.keepAwake() : this.native.KeepAwake.allowSleep());
+    } catch { this.awake = !on; }
   }
 }

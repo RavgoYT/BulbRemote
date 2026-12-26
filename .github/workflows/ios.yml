@@ -1,0 +1,88 @@
+# Builds the iOS app. The IPA is unsigned: Sideloadly (or AltStore) signs it
+# with your own Apple ID when installing. Download it from the run's Artifacts.
+name: Build iOS app
+
+on:
+  push:
+    paths: ['ios-app/**', 'public/**', 'shared/**', '.github/workflows/ios.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ipa:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+      - run: npm test
+      - name: Build the web files
+        working-directory: ios-app
+        run: npm ci && npm run build:web && npx cap sync ios
+      - name: Build the app
+        working-directory: ios-app/ios/App
+        run: |
+          xcodebuild -version
+          xcodebuild -project App.xcodeproj -scheme App -configuration Release \
+            -destination 'generic/platform=iOS' -derivedDataPath build \
+            MARKETING_VERSION=0.1.0 CURRENT_PROJECT_VERSION=${{ github.run_number }} \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO -quiet build
+      - name: Package the IPA
+        run: |
+          mkdir -p out/Payload
+          cp -R ios-app/ios/App/build/Build/Products/Release-iphoneos/App.app out/Payload/
+          cd out && zip -qry BulbRemote.ipa Payload && ls -l BulbRemote.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BulbRemote-ipa
+          path: out/BulbRemote.ipa
+          if-no-files-found: error
+
+  # Opens the app in an iPhone simulator and presses Connect. Simulators have no
+  # Bluetooth, so the right result is the plugin saying so — anything else means
+  # the page or the plugins aren't wired up. See the screenshots in Artifacts.
+  simulator:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+      - name: Build the web files, pressing Connect by itself
+        working-directory: ios-app
+        run: |
+          npm ci && npm run build:web
+          echo '<script>setTimeout(() => { document.getElementById("connectBtn").click(); }, 20000); setTimeout(() => { document.getElementById("modalConnect").click(); }, 35000);</script>' >> www/index.html
+          npx cap sync ios
+      - name: Build the app
+        working-directory: ios-app/ios/App
+        run: |
+          xcodebuild -project App.xcodeproj -scheme App -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO -quiet build
+      - name: Run it and take screenshots
+        run: |
+          mkdir -p shots
+          DEVICE=$(xcrun simctl list devices available -j | jq -r '[.devices | to_entries[] | select(.key | contains("iOS")) | .value[] | select(.name | startswith("iPhone"))][0].udid')
+          xcrun simctl bootstatus "$DEVICE" -b
+          xcrun simctl install "$DEVICE" ios-app/ios/App/build/Build/Products/Debug-iphonesimulator/App.app
+          xcrun simctl launch "$DEVICE" dev.ravgo.bulbremote
+          sleep 12; xcrun simctl io "$DEVICE" screenshot shots/1-open.png
+          sleep 14; xcrun simctl io "$DEVICE" screenshot shots/2-connect.png
+          sleep 20; xcrun simctl io "$DEVICE" screenshot shots/3-result.png
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: simulator-screenshots
+          path: shots/

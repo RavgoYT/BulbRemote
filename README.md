@@ -325,3 +325,19 @@ The app also runs with no server at all: the page talks to the camera directly o
 on every push to `main`. In the repository settings, set Pages → Source to
 **GitHub Actions**. `site/CNAME` points the site at `bulb.ravgo.dev`, which needs a
 DNS CNAME record for `bulb` → `ravgoyt.github.io`.
+
+## iOS app
+
+`ios-app/` wraps the same page in a native app (Capacitor), because iPhone
+browsers can't use Bluetooth. The engine and Sony protocol are the shared code;
+only `shared/nativeBluetoothTransport.js` is specific to it. Needs iOS 16 or later.
+
+- **Get the IPA:** GitHub → Actions → "Build iOS app" → latest run → Artifacts →
+  `BulbRemote-ipa`. No Mac needed. It's unsigned; Sideloadly signs it with your
+  Apple ID when installing. With a free Apple ID it stops opening after 7 days —
+  install it again to renew.
+- **Build on a Mac:** `npm ci`, then in `ios-app/`: `npm ci && npm run build:web &&
+  npx cap sync ios && npx cap open ios`.
+- **During a shoot** keep the app open and the iPhone unlocked. The app stops the
+  screen from sleeping, but iOS pauses it if you lock the phone or switch apps, and
+  an open bulb exposure then runs until you come back.
